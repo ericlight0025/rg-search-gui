@@ -121,7 +121,7 @@ Without `rg` the TUI falls back to the Python search (about 4 s for 50,000 files
 
 ### Performance
 
-Measured with `rg` on a 4-core machine, simulated source trees of 1,000 to 50,000 files (java, jsp, mapper xml, sql, a tenth of the java files in cp950): a rare keyword takes 0.01 s at 1,000 files and 0.23 s at 50,000; a Chinese keyword 0.02 s and 0.37 s; matching file names adds 0.44 s at 50,000 files. `tools/stress_gen.py` and `tools/stress_bench.py` reproduce the numbers.
+Measured with `rg` on a 4-core machine, simulated source trees of 1,000 to 50,000 files (java, jsp, mapper xml, sql, a tenth of the java files in cp950): a rare keyword takes 0.01 s at 1,000 files and 0.23 s at 50,000; a Chinese keyword 0.02 s and 0.37 s; matching file names adds 0.44 s at 50,000 files. `tools/stress_gen.py` and `tools/stress_bench.py` reproduce the numbers. Full tables (TUI end to end, whole-word, Python fallback) are in the [stress test report](docs/zh-TW/stress-test.md); for machines where nothing can be installed see the [no-install Windows build](docs/zh-TW/portable-windows.md) (`tools/build_portable.py`).
 
 ## Good Fit
 

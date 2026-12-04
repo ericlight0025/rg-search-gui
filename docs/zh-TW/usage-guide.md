@@ -216,3 +216,7 @@ Windows 預設位置：
 ## 10. 終端機版（TUI）
 
 終端機版有 `rg-log`（查 log）、`rg-code`（查 Java／SQL）、`rg-search-tui`（全部情境）三個指令，用法見 [README](README.md#方式-4終端機版tui)。
+
+- **查 Code** 預設搜 `*.js;*.jsp;*.java;*.xml;*.sql` 並比對檔名；可勾「整字比對」。命中 mapper `.xml` 時，預覽直接顯示整個 `<select id=…>` 區塊，標題顯示 `namespace.id`。
+- 不能安裝軟體的跳板機：用[免安裝 Windows 版](portable-windows.md)（內含 Python 與 rg.exe）。
+- 速度與驗收數據：[壓力測試報告](stress-test.md)（5 萬支程式約 1 秒內）。
