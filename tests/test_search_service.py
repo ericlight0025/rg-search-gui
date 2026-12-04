@@ -42,9 +42,16 @@ def _options(folder: Path, text: str, **overrides) -> SearchOptions:
     return SearchOptions(**values)
 
 
-def _fake_rg_process(stdout_lines: list[dict], stderr: str, returncode: int) -> Mock:
+def _rg_text(matches: list[tuple[str, int, str]], searched: bool = True) -> str:
+    """模擬 rg --null --line-number --stats 的輸出。"""
+    body = "".join(f"{path}\0{number}:{content}\n" for path, number, content in matches)
+    stats = "\n1 matches\n1 files searched\n0.001 seconds\n" if searched else ""
+    return body + stats
+
+
+def _fake_rg_process(stdout_text: str, stderr: str, returncode: int) -> Mock:
     process = Mock()
-    process.stdout = io.StringIO("".join(json.dumps(line) + "\n" for line in stdout_lines))
+    process.stdout = io.StringIO(stdout_text)
     process.stderr = io.StringIO(stderr)
     process.returncode = returncode
     process.wait.return_value = returncode
@@ -68,14 +75,17 @@ class RgCommandTests(unittest.TestCase):
         self.assertNotIn("*.*", cmd)
         self.assertIn("--glob-case-insensitive", cmd)
 
+    def test_output_is_plain_text_not_json(self) -> None:
+        cmd = self._command()
+        self.assertNotIn("--json", cmd)
+        self.assertIn("--null", cmd)
+        self.assertIn("--stats", cmd)
+
 
 class RgStreamTests(unittest.TestCase):
     def test_partial_read_errors_keep_results_and_report_warning(self) -> None:
         # rg 只要有一個路徑讀不到就回傳 2；有 summary 代表搜尋已跑完，結果要保留。
-        lines = [
-            {"type": "match", "data": {"path": {"text": "a.txt"}, "lines": {"text": "hello\n"}, "line_number": 3}},
-            {"type": "summary", "data": {}},
-        ]
+        lines = _rg_text([("a.txt", 3, "hello")])
         process = _fake_rg_process(lines, "rg: ./locked.pst: Access is denied. (os error 5)\n", 2)
         warnings: list[str] = []
         with patch("rg_search_gui.search_service.subprocess.Popen", return_value=process):
@@ -86,8 +96,16 @@ class RgStreamTests(unittest.TestCase):
         self.assertEqual([hit.line_number for hit in results[0].hits], [3])
         self.assertIn("Access is denied", warnings[0])
 
+    def test_content_with_colons_and_crlf_is_kept_whole(self) -> None:
+        text = _rg_text([("src/A.java", 12, "  String a = \"x:y:z\";\r"), ("src/A.java", 20, "end")])
+        process = _fake_rg_process(text, "", 0)
+        with patch("rg_search_gui.search_service.subprocess.Popen", return_value=process):
+            results = _search_with_rg_stream("rg", _options(Path("."), "x"))
+        self.assertEqual([(h.line_number, h.content) for h in results[0].hits],
+                         [(12, '  String a = "x:y:z";'), (20, "end")])
+
     def test_regex_error_without_summary_is_reported_as_failure(self) -> None:
-        process = _fake_rg_process([], "rg: regex parse error:\n    (?=a)\n", 2)
+        process = _fake_rg_process("", "rg: regex parse error:\n    (?=a)\n", 2)
         with patch("rg_search_gui.search_service.subprocess.Popen", return_value=process):
             with self.assertRaisesRegex(RuntimeError, "正規表示式語法錯誤"):
                 _search_with_rg_stream("rg", _options(Path("."), "(?=a)", use_regex=True))
@@ -186,6 +204,46 @@ class FilenameMatchTests(unittest.TestCase):
             self.assertEqual([result.full_path.name for result in visible], ["POLICY_MAIN.sql"])
             context = _build_context_lines(visible[0], 7)
         self.assertEqual([line.content for line in context], ["select 1 from dual"])
+
+
+class MaxHitsTests(unittest.TestCase):
+    """命中太多時要停下來並提示，不能把記憶體吃光。"""
+
+    def _make(self, root: Path) -> None:
+        for i in range(5):
+            (root / f"f{i}.txt").write_text("hello\n" * 100, encoding="utf-8")
+
+    def test_python_fallback_stops_at_cap_and_warns(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            self._make(root)
+            warnings: list[str] = []
+            results = _search_with_python_fallback_stream(
+                _options(root, "hello", max_hits=150), warning_callback=warnings.append
+            )
+        total = sum(len(r.hits) for r in results)
+        self.assertGreaterEqual(total, 150)
+        self.assertLess(total, 500)
+        self.assertIn("縮小", warnings[0])
+
+    @unittest.skipUnless(shutil.which("rg"), "需要 rg")
+    def test_rg_stops_at_cap_and_warns_without_error(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            self._make(root)
+            warnings: list[str] = []
+            results = _search_with_rg_stream(
+                shutil.which("rg"), _options(root, "hello", max_hits=150), warning_callback=warnings.append
+            )
+        self.assertGreaterEqual(sum(len(r.hits) for r in results), 150)
+        self.assertEqual(len(warnings), 1)
+
+    def test_zero_means_unlimited(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            self._make(root)
+            results = _search_with_python_fallback_stream(_options(root, "hello", max_hits=0))
+        self.assertEqual(sum(len(r.hits) for r in results), 500)
 
 
 class SettingsTests(unittest.TestCase):

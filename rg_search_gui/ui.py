@@ -1415,6 +1415,7 @@ class RgSearchApp(tk.Tk):
                         sort_mode=sort_mode,
                         emit_result=self._schedule_stream_results,
                         stop_event=self._stop_event,
+                        warning_callback=lambda message: self._queue_ui_action("search_warning", message),
                     )
             else:
                 results = service_search_with_grep_fallback_stream(
@@ -1422,6 +1423,7 @@ class RgSearchApp(tk.Tk):
                     sort_mode=sort_mode,
                     emit_result=self._schedule_stream_results,
                     stop_event=self._stop_event,
+                    warning_callback=lambda message: self._queue_ui_action("search_warning", message),
                 )
 
             if self._stop_event.is_set():
