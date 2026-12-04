@@ -212,4 +212,4 @@ Check:
 
 ## 10. Terminal UI
 
-The terminal version (`rg-log`, `rg-code`, `rg-search-tui`) is described in the [README](../README.md#terminal-ui-tui) and, in Traditional Chinese, in [docs/zh-TW/README.md](zh-TW/README.md).
+The terminal version (`rg-log`, `rg-code`, `rg-search-tui`) is described in the [README](../README.md#terminal-ui-tui) and, in Traditional Chinese, in [docs/zh-TW/README.md](zh-TW/README.md). See also the [stress test report](zh-TW/stress-test.md) and the [no-install Windows build](zh-TW/portable-windows.md).

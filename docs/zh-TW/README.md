@@ -44,7 +44,7 @@ python -m rg_search_gui
 | 指令 | 用途 | 配色 | 預設 |
 |---|---|---|---|
 | `rg-log` | 查 log | 綠 | `*.log`、ERROR/WARN 層級篩選、依修改時間排序、標準版型 |
-| `rg-code` | 查 Java／SQL | 青藍 | 查 SQL（`*.sql;*.xml`）、也比對檔名、預覽在上 |
+| `rg-code` | 查 Java／SQL | 青藍 | 查 Code（`*.js;*.jsp;*.java;*.xml;*.sql`）、也比對檔名、整字比對、命中 mapper xml 時顯示整段 `<select id>` 與 `namespace.id`、預覽在上 |
 
 畫面：搜尋框在右上最上面，左邊只放設定（`F4` 收合）；`F6` 切換五種版型（預覽在上、標準、左右、專注預覽、清單為主）；滑鼠點檔名可直接開檔。一次搜尋最多收 20 萬筆命中，超過會停下並提示縮小條件。
 
@@ -54,14 +54,14 @@ python -m rg_search_gui
 
 ### 效能
 
-在 4 核心機器、用 `rg` 引擎，對 1,000～50,000 支模擬程式（java、jsp、mapper xml、sql，一成 java 為 cp950）實測：少見關鍵字 1,000 支 0.01 秒、50,000 支 0.23 秒；中文關鍵字 0.02／0.37 秒；「也比對檔名」在 50,000 支多 0.44 秒。沒有 `rg` 時的 Python 備援，50,000 支約 4 秒。可用 `tools/stress_gen.py`、`tools/stress_bench.py` 重現。
+在 4 核心機器、用 `rg` 引擎，對 1,000～50,000 支模擬程式（java、jsp、mapper xml、sql，一成 java 為 cp950）實測：少見關鍵字 1,000 支 0.01 秒、50,000 支 0.23 秒；中文關鍵字 0.02／0.37 秒；「也比對檔名」在 50,000 支多 0.44 秒。沒有 `rg` 時的 Python 備援，50,000 支約 4 秒。可用 `tools/stress_gen.py`、`tools/stress_bench.py` 重現。完整數據與方法見 [壓力測試報告](stress-test.md)；跳板機等無法安裝軟體的環境見 [免安裝 Windows 版](portable-windows.md)。
 ![rg-code](../assets/tui-rg-code.png)
 
 不想開視窗、或要在遠端主機上查 log，可以用終端機版。搜尋核心跟 GUI 共用，版面是左邊搜尋條件、右上檔案清單、右下命中預覽，全程鍵盤操作，適合幾十萬到幾百萬行的 log。
 
 ![TUI 畫面](../assets/tui-preview.png)
 
-精簡版面：搜尋框固定在右上最上面，旁邊一行顯示目前情境與範圍。左邊只放設定：情境（查 log、查 SQL、查 Java、自訂）、資料夾、包含／排除、勾選項目，按 `F4`（或 `Ctrl+B`）收合，每次搜尋後自動收起；下次開啟沿用上次設定（存在 `~/.rg_search_tui/settings.json`），已設定過就直接收起。也可以用 `-p sql` 直接指定情境。ERROR/WARN 層級篩選只在「查 log」顯示。
+精簡版面：搜尋框固定在右上最上面，旁邊一行顯示目前情境與範圍。左邊只放設定：情境（查 log、查 Code、查 SQL、查 Java、自訂）、資料夾、包含／排除、勾選項目，按 `F4`（或 `Ctrl+B`）收合，每次搜尋後自動收起；下次開啟沿用上次設定（存在 `~/.rg_search_tui/settings.json`），已設定過就直接收起。也可以用 `-p code`（或 `sql`／`java`／`log`）直接指定情境。勾「整字比對」搜 `USER_ID` 不會命中 `USER_ID_OLD`。ERROR/WARN 層級篩選只在「查 log」顯示。
 
 ![精簡後的 TUI](../assets/tui-simplified.png)
 
