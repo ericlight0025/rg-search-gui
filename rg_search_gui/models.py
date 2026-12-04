@@ -17,6 +17,12 @@ class SearchOptions:
     use_regex: bool
     encoding: str
     max_file_size_mb: int
+    # 勾選後，檔名含關鍵字的檔案即使內容沒命中也列出。
+    match_filename: bool = False
+    # 整字比對（rg --word-regexp）：搜 USER_ID 不會命中 USER_ID_OLD。
+    whole_word: bool = False
+    # 命中總筆數上限；超過就停止並提示縮小條件（0 = 不限制）。
+    max_hits: int = 200_000
 
 
 @dataclass
@@ -31,6 +37,7 @@ class SearchFileResult:
     relative_path: str
     full_path: Path
     hits: list[SearchHit] = field(default_factory=list)
+    name_match: bool = False
 
 
 @dataclass

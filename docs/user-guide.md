@@ -83,6 +83,10 @@ Enable case-sensitive matching.
 
 Treat `Containing Text` as a regex pattern.
 
+### Also match file names
+
+Off by default. When on, files whose **name** contains the search text are listed even if their content has no hit. They show `檔名` in the hit column, ignore the minimum-hits filter, and the preview shows the top of the file. The same Include / Exclude / size / recursive rules apply.
+
 ### File Encoding
 
 Default is `Auto`. If you know the file encoding, you can set it manually.
@@ -128,6 +132,7 @@ Use the left `設定` tab when you want to adjust search behavior or inspect the
 - `Recursive`: search subfolders
 - `Case-sensitive`: match exact letter casing
 - `Regular Expression`: treat the search text as regex
+- `Also match file names`: list files whose name matches even when the content does not
 - `File Encoding`: choose `Auto` or a specific encoding such as `utf-8` or `cp950`
 - `Max file size (MB)`: skip files that are too large
 - `Display lines`: controls how many context lines are shown in preview
@@ -193,6 +198,10 @@ Common causes:
 
 Start by reducing folder scope, adding excludes, and lowering max file size.
 
+### Search stops with a warning about 200,000 hits
+
+The search is capped at 200,000 hits to keep memory and time bounded. Narrow the folders, the include pattern, or the keyword.
+
 ### Regex returns no result
 
 Check:
@@ -200,3 +209,7 @@ Check:
 - `Regular Expression` is enabled
 - the pattern itself is valid
 - include / exclude rules are not filtering the target files out
+
+## 10. Terminal UI
+
+The terminal version (`rg-log`, `rg-code`, `rg-search-tui`) is described in the [README](../README.md#terminal-ui-tui) and, in Traditional Chinese, in [docs/zh-TW/README.md](zh-TW/README.md).

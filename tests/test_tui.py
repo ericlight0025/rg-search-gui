@@ -145,10 +145,12 @@ class TuiTestCase(unittest.IsolatedAsyncioTestCase):
             await pilot.pause()
             self.assertEqual(tui.SORTS[app._sort_i], "檔名")
             self.assertEqual([r.relative_path for r, _ in app._view], sorted(r.relative_path for r, _ in app._view))
-            await pilot.press("ctrl+b")
+            # 搜尋後左邊設定自動收起，Ctrl+B 可以打開再收起
             self.assertFalse(app.query_one("#sidebar").display)
             await pilot.press("ctrl+b")
             self.assertTrue(app.query_one("#sidebar").display)
+            await pilot.press("ctrl+b")
+            self.assertFalse(app.query_one("#sidebar").display)
 
     @unittest.skipUnless(HAS_RG, "需要 rg")
     async def test_copy_open_and_export(self) -> None:
@@ -174,6 +176,26 @@ class TuiTestCase(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(len(exported[0].read_text(encoding="utf-8").splitlines()), total)
         finally:
             os.chdir(old_cwd)
+
+    @unittest.skipUnless(HAS_RG, "需要 rg")
+    async def test_click_file_name_opens_file(self) -> None:
+        app = self._app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await self._search(app, pilot)
+            second, hits = app._view[1]
+            with patch.object(tui.shutil, "which", return_value="code"), patch.object(tui.subprocess, "Popen") as popen:
+                # 邊框 1 行 + 標題 1 行，第二個檔案在 y=3
+                await pilot.click("#files", offset=(5, 3))
+                await pilot.pause()
+                self.assertEqual(app.query_one("#files").cursor_row, 1)
+                self.assertNotIsInstance(app.screen, FullView)
+                self.assertEqual(popen.call_count, 1)
+                target = popen.call_args.args[0]
+                self.assertEqual(target[2], f"{second.full_path}:{hits[0].line_number}")
+                # 點命中數欄只選取，不開檔
+                await pilot.click("#files", offset=(60, 2))
+                await pilot.pause()
+                self.assertEqual(popen.call_count, 1)
 
     @unittest.skipUnless(HAS_RG, "需要 rg")
     async def test_full_view_and_help_screens(self) -> None:
@@ -234,6 +256,115 @@ class TuiTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(app.query_one("#regex", Checkbox).value)
             self.assertTrue(app.query_one("#case", Checkbox).value)
 
+    async def test_f6_cycles_layouts_and_remembers_choice(self) -> None:
+        app = self._app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await self._search(app, pilot)
+            body = app.query_one("#body")
+            seen = []
+            for _ in range(len(tui.LAYOUTS)):
+                seen.append(app._layout)
+                self.assertTrue(body.has_class(app._layout))
+                await pilot.press("f6")
+                await pilot.pause()
+            self.assertEqual(seen, [key for _n, key in tui.LAYOUTS])
+            self.assertEqual(app._layout, tui.DEFAULT_LAYOUT)
+            await pilot.press("f6")
+            await pilot.press("f6")
+            await pilot.press("f6")
+            await pilot.press("f6")
+            await pilot.pause()
+            self.assertEqual(app._layout, "list")
+        app2 = self._app()
+        async with app2.run_test(size=(160, 40)):
+            self.assertEqual(app2._layout, "list")
+            self.assertTrue(app2.query_one("#body").has_class("list"))
+
+    async def test_sql_preset_hides_settings_and_remembers_them(self) -> None:
+        (self.logs / "POLICY_MAIN.sql").write_text("select 1 from dual\n", encoding="utf-8")
+        (self.logs / "q.xml").write_text("<select>select * from policy_main</select>\n", encoding="utf-8")
+        app = self._app("policy_main")
+        async with app.run_test(size=(160, 40)) as pilot:
+            # 第一次沒有存檔：左邊設定展開
+            self.assertTrue(app.query_one("#sidebar").display)
+            app.query_one("#preset").value = "查 SQL"
+            await pilot.pause()
+            self.assertEqual(app.query_one("#include", Input).value, "*.sql;*.xml")
+            self.assertTrue(app.query_one("#match_filename", Checkbox).value)
+            self.assertNotIn("ERROR", str(app.query_one("#filterbar").render()))
+            await self._search(app, pilot)
+            self.assertFalse(app.query_one("#sidebar").display)
+            names = {r.full_path.name for r, _ in app._view}
+            self.assertEqual(names, {"POLICY_MAIN.sql", "q.xml"})
+            await pilot.press("f4")
+            self.assertTrue(app.query_one("#sidebar").display)
+
+        # 第二次開：沿用情境與範圍，左邊設定一開始就收起來
+        app2 = RgSearchTui(query="x")
+        async with app2.run_test(size=(160, 40)):
+            self.assertEqual(app2._preset, "查 SQL")
+            self.assertEqual(app2.query_one("#folders", Input).value, str(self.logs))
+            self.assertFalse(app2.query_one("#sidebar").display)
+            self.assertIn("*.sql;*.xml", str(app2.query_one("#scope").render()))
+
+
+@unittest.skipUnless(HAS_TEXTUAL, "需要 textual")
+class ModeTest(unittest.IsolatedAsyncioTestCase):
+    """rg-log / rg-code：同一個 App，不同情境、預設值、配色與設定檔。"""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp())
+        self.history_patch = patch.object(tui, "HISTORY_FILE", self.tmp / "history.json")
+        self.history_patch.start()
+
+    def tearDown(self) -> None:
+        self.history_patch.stop()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    async def test_log_mode(self) -> None:
+        app = RgSearchTui(str(self.tmp), "x", mode="log")
+        async with app.run_test(size=(160, 40)):
+            self.assertTrue(app.screen.has_class("mode-log"))
+            self.assertIn("RG Log", app.title)
+            self.assertEqual(app._preset, "查 log")
+            self.assertEqual(app._layout, "standard")
+            self.assertEqual(tui.SORTS[app._sort_i], "修改時間")
+            self.assertFalse(app.query_one("#match_filename").display)
+            self.assertIn("ERROR", str(app.query_one("#filterbar").render()))
+            self.assertEqual([v for v, _ in app.query_one("#preset")._options if v], ["查 log", "自訂"])
+
+    async def test_code_mode_and_separate_settings(self) -> None:
+        app = RgSearchTui(str(self.tmp), "x", mode="code")
+        async with app.run_test(size=(160, 40)) as pilot:
+            self.assertTrue(app.screen.has_class("mode-code"))
+            self.assertEqual(app._preset, "查 Code")
+            self.assertEqual(app._layout, "flip")
+            self.assertTrue(app.query_one("#match_filename", Checkbox).value)
+            self.assertNotIn("ERROR", str(app.query_one("#filterbar").render()))
+            app.query_one("#query", Input).focus()
+            await pilot.press("enter")
+            await pilot.pause(0.3)
+        self.assertTrue((self.tmp / "settings-code.json").exists())
+        self.assertFalse((self.tmp / "settings-log.json").exists())
+        self.assertFalse((self.tmp / "settings.json").exists())
+
+    async def test_mapper_block_and_whole_word(self) -> None:
+        work = self.tmp / "mapper"
+        work.mkdir()
+        (work / "PolicyMapper.xml").write_text(
+            '<mapper namespace="com.x.PolicyMapper">\n<select id="findA">\n select USER_ID, USER_ID_OLD\n from t\n</select>\n'
+            '<select id="findB">\n select USER_ID_OLD from t\n</select>\n</mapper>\n', encoding="utf-8")
+        app = RgSearchTui(str(work), "USER_ID", mode="code")
+        async with app.run_test(size=(160, 40)) as pilot:
+            app.query_one("#whole_word", Checkbox).value = True
+            app.query_one("#query", Input).focus()
+            await pilot.press("enter")
+            await pilot.pause(1.0)
+            title = str(app.query_one("#preview-title").render())
+            self.assertIn("com.x.PolicyMapper.findA", title)
+            self.assertEqual(len(app._view), 1)
+            self.assertEqual(len(app._view[0][1]), 1)  # findB 只有 USER_ID_OLD，整字不命中
+
 
 @unittest.skipUnless(HAS_TEXTUAL, "需要 textual")
 class EncodingDetectionTest(unittest.TestCase):
@@ -252,8 +383,11 @@ class EncodingDetectionTest(unittest.TestCase):
 
 class TuiMainArgsTest(unittest.TestCase):
     def test_parser_defaults_and_options(self) -> None:
+        self.assertEqual(_build_parser("log").prog, "rg-log")
+        self.assertEqual(_build_parser("code").parse_args(["-p", "sql"]).preset, "sql")
         args = _build_parser().parse_args([])
-        self.assertEqual((args.folders, args.query, args.include, args.encoding), (["."], "", "*.log", "Auto"))
+        # 沒給的參數是 None，交給 TUI 用上次的設定或情境預設。
+        self.assertEqual((args.folders, args.query, args.include, args.encoding, args.preset), ([], "", None, "Auto", None))
         args = _build_parser().parse_args(["D:/logs", "E:/old", "-q", "timeout", "-g", "*.txt", "-e", "big5"])
         self.assertEqual(args.folders, ["D:/logs", "E:/old"])
         self.assertEqual((args.query, args.include, args.encoding), ("timeout", "*.txt", "big5"))

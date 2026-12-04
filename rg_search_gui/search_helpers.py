@@ -124,7 +124,8 @@ def _filter_file_results(
         suffix = result.full_path.suffix or "<none>"
         if extension_filter not in {"", "All"} and suffix != extension_filter:
             continue
-        if len(result.hits) < max(1, min_hits):
+        # 只有檔名命中（內容 0 筆）的檔案不受「最少命中」限制。
+        if len(result.hits) < max(1, min_hits) and not (result.name_match and not result.hits):
             continue
         filtered_results.append(result)
     return _sorted_results(filtered_results, sort_mode)
@@ -155,6 +156,12 @@ def _build_context_lines_from_lines(lines: list[str], hits: list[SearchHit], dis
     lines_before = total_lines // 2
     lines_after = total_lines - lines_before - 1
     hit_lines = {int(hit.line_number) for hit in hits}
+    if not hit_lines:
+        # 只有檔名命中時沒有命中行，改顯示檔案開頭。
+        return [
+            ContextLine(line_number=index + 1, content=line.rstrip("\r\n"))
+            for index, line in enumerate(lines[:total_lines])
+        ]
 
     context_line_numbers: set[int] = set()
     for hit_line in hit_lines:
@@ -253,6 +260,7 @@ def _clone_results(results: Iterable[SearchFileResult]) -> list[SearchFileResult
                 relative_path=result.relative_path,
                 full_path=result.full_path,
                 hits=list(result.hits),
+                name_match=result.name_match,
             )
         )
     return cloned
@@ -274,3 +282,45 @@ def _sorted_results(results: Iterable[SearchFileResult], sort_mode: str) -> list
 
 
 
+
+
+_MAPPER_OPEN_RE = re.compile(r"<\s*(select|insert|update|delete|sql)\b[^>]*?\bid\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
+_MAPPER_NS_RE = re.compile(r"<\s*mapper\b[^>]*?\bnamespace\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
+
+
+def find_mapper_block(lines: list[str], line_number: int, max_lines: int = 300) -> tuple[int, int, str] | None:
+    """MyBatis mapper：找出包住第 line_number 行的 <select|insert|update|delete|sql id="…"> 區塊。
+
+    回傳 (起始行, 結束行, "namespace.id")（行號從 1 起算）；不在區塊內、或區塊超過 max_lines 行就回傳 None。
+    """
+    if not 1 <= line_number <= len(lines):
+        return None
+    start = None
+    for n in range(line_number, max(0, line_number - max_lines), -1):
+        text = lines[n - 1]
+        match = _MAPPER_OPEN_RE.search(text)
+        if match:
+            start, tag, block_id = n, match.group(1).lower(), match.group(2)
+            break
+        if n != line_number and re.search(r"</\s*(select|insert|update|delete|sql)\s*>", text, re.IGNORECASE):
+            return None  # 往上先遇到別的區塊結尾 → 命中行在區塊外
+    if start is None:
+        return None
+    end = None
+    close = re.compile(rf"</\s*{tag}\s*>", re.IGNORECASE)
+    for n in range(start, min(len(lines), start + max_lines) + 1):
+        if close.search(lines[n - 1]):
+            end = n
+            break
+        if n == start and re.search(r"/\s*>\s*$", lines[n - 1]):
+            end = n  # <select ... /> 自我結束
+            break
+    if end is None or end < line_number:
+        return None
+    namespace = ""
+    for text in lines[:start]:
+        ns = _MAPPER_NS_RE.search(text)
+        if ns:
+            namespace = ns.group(1)
+            break
+    return start, end, f"{namespace}.{block_id}" if namespace else block_id

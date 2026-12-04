@@ -20,6 +20,12 @@ from rg_search_gui.search_helpers import (
     _sorted_results,
 )
 
+def _truncated_message(limit: int) -> str:
+    return f"命中超過 {limit:,} 筆，已停止並只顯示前面的結果。請縮小資料夾、檔案類型或關鍵字。"
+
+
+_STATS_SEARCHED_RE = re.compile(r"^\d+ files searched\s*$")
+
 # rg 只認 WHATWG 編碼名稱，不認得 cp950；cp950 是 Big5 的超集，改傳 big5。
 RG_ENCODING_LABELS = {"cp950": "big5"}
 
@@ -89,20 +95,26 @@ def _build_exclude_globs(pattern: str) -> list[str]:
 
 
 def _start_rg_process(
-    engine_exec: str, options: SearchOptions, root: Path, encoding: str | None = None
+    engine_exec: str, options: SearchOptions, root: Path, encoding: str | None = None, files_only: bool = False
 ) -> subprocess.Popen[str]:
     # --glob-case-insensitive：Windows 檔名不分大小寫，排除 Node_Modules 也要生效。
-    cmd = [
-        engine_exec, "--json", "--line-number", "--color", "never", "--with-filename", "--hidden", "--no-ignore",
-        "--glob-case-insensitive",
-    ]
-    if not options.case_sensitive:
-        cmd.append("--ignore-case")
-    if not options.use_regex:
-        cmd.append("--fixed-strings")
-    encoding = encoding or options.encoding
-    if encoding.lower() != "auto":
-        cmd.extend(["--encoding", RG_ENCODING_LABELS.get(encoding.lower(), encoding)])
+    common = ["--null", "--color", "never", "--hidden", "--no-ignore", "--glob-case-insensitive"]
+    if files_only:
+        # 只列出符合 Include／Exclude 的檔案路徑（NUL 分隔），給「也比對檔名」用。
+        cmd = [engine_exec, "--files", *common]
+    else:
+        # 輸出用純文字（path<NUL>行號:內容）加 --stats，不用 --json：命中上百萬行時，
+        # 逐行 json.loads 比 rg 本身慢 20 倍以上，是 1 萬支程式壓力測試的瓶頸。
+        cmd = [engine_exec, "--line-number", "--with-filename", "--stats", *common]
+        if not options.case_sensitive:
+            cmd.append("--ignore-case")
+        if not options.use_regex:
+            cmd.append("--fixed-strings")
+        if options.whole_word:
+            cmd.append("--word-regexp")
+        encoding = encoding or options.encoding
+        if encoding.lower() != "auto":
+            cmd.extend(["--encoding", RG_ENCODING_LABELS.get(encoding.lower(), encoding)])
     if options.max_file_size_mb > 0:
         cmd.extend(["--max-filesize", f"{options.max_file_size_mb}M"])
     if not options.recursive:
@@ -114,8 +126,10 @@ def _start_rg_process(
             cmd.extend(["-g", normalized])
     for exclude_pattern in options.exclude_patterns:
         cmd.extend(_build_exclude_globs(exclude_pattern))
-    # 使用 -e 與 -- 隔開查詢字串，避免以 - 開頭的文字被 rg 當成旗標。
-    cmd.extend(["-e", options.text, "--", "."])
+    if not files_only:
+        # 使用 -e 與 -- 隔開查詢字串，避免以 - 開頭的文字被 rg 當成旗標。
+        cmd.extend(["-e", options.text])
+    cmd.extend(["--", "."])
     return subprocess.Popen(
         cmd,
         cwd=str(root),
@@ -141,10 +155,11 @@ def _search_with_rg_stream(
     match_count = 0
     last_emit = 0.0
     passes = _rg_encoding_passes(options)
+    truncated = False
 
     for root in options.folders:
         for encoding in passes:
-            if stop_event is not None and stop_event.is_set():
+            if truncated or (stop_event is not None and stop_event.is_set()):
                 break
             process = _start_rg_process(engine_exec, options, root, encoding)
             if process_callback is not None:
@@ -168,22 +183,15 @@ def _search_with_rg_stream(
                         except Exception:
                             pass
                         break
-                    if not raw_line.strip():
+                    # 命中行一定含 NUL（檔名後面）；其餘是 --stats 的統計行，
+                    # 看到「N files searched」代表 rg 有跑完。
+                    relative_path, separator, rest = raw_line.partition("\0")
+                    if not separator:
+                        if _STATS_SEARCHED_RE.match(raw_line):
+                            searched = True
                         continue
-
-                    try:
-                        payload = json.loads(raw_line)
-                    except json.JSONDecodeError:
-                        continue
-                    if payload.get("type") == "summary":
-                        searched = True
-                        continue
-                    if payload.get("type") != "match":
-                        continue
-
-                    data = payload.get("data", {})
-                    relative_path = data.get("path", {}).get("text", "")
-                    if not relative_path:
+                    number, colon, content = rest.partition(":")
+                    if not relative_path or not colon or not number.isdigit():
                         continue
 
                     # 同一檔案的命中連續輸出，只在換檔時 resolve。
@@ -191,7 +199,7 @@ def _search_with_rg_stream(
                         last_relative_path = relative_path
                         full_path = (root / relative_path).resolve()
                     key = str(full_path)
-                    line_number = int(data.get("line_number", 0))
+                    line_number = int(number)
                     # Big5 補掃可能再次找到同一行，不重複計算。
                     if (key, line_number) in seen_lines:
                         continue
@@ -209,7 +217,7 @@ def _search_with_rg_stream(
                     result.hits.append(
                         SearchHit(
                             line_number=line_number,
-                            content=data.get("lines", {}).get("text", "").rstrip("\r\n"),
+                            content=content.rstrip("\r\n"),
                         )
                     )
                     match_count += 1
@@ -218,6 +226,13 @@ def _search_with_rg_stream(
                     if emit_result and now - last_emit >= min(1.0, 0.15 + len(grouped_results) / 5000):
                         emit_result(_clone_results(grouped_results.values()), match_count, relative_path)
                         last_emit = now
+                    if options.max_hits and match_count >= options.max_hits:
+                        truncated = True
+                        try:
+                            process.terminate()
+                        except Exception:
+                            pass
+                        break
             finally:
                 try:
                     process.wait()
@@ -228,7 +243,7 @@ def _search_with_rg_stream(
                     process_callback(None)
 
             stderr = "".join(stderr_chunks).strip()
-            if stop_event is not None and stop_event.is_set():
+            if truncated or (stop_event is not None and stop_event.is_set()):
                 break
             if process.returncode in {0, 1}:
                 continue
@@ -243,7 +258,12 @@ def _search_with_rg_stream(
 
     for result in grouped_results.values():
         result.hits.sort(key=lambda hit: hit.line_number)
-    return _sorted_results(grouped_results.values(), sort_mode)
+    results = list(grouped_results.values())
+    if truncated and warning_callback is not None:
+        warning_callback(_truncated_message(options.max_hits))
+    if options.match_filename and not truncated and not (stop_event is not None and stop_event.is_set()):
+        _add_filename_matches(results, options, stop_event, engine_exec)
+    return _sorted_results(results, sort_mode)
 
 
 def _search_with_python_fallback_stream(
@@ -251,7 +271,9 @@ def _search_with_python_fallback_stream(
     sort_mode: str = "Matches desc",
     emit_result=None,
     stop_event=None,
+    warning_callback=None,
 ) -> list[SearchFileResult]:
+    truncated = False
     grouped_results: list[SearchFileResult] = []
     seen_paths: set[str] = set()
     match_count = 0
@@ -284,8 +306,68 @@ def _search_with_python_fallback_stream(
         if emit_result and now - last_emit >= 0.15:
             emit_result(_sorted_results(grouped_results, sort_mode), match_count, file_path.name)
             last_emit = now
+        if options.max_hits and match_count >= options.max_hits:
+            truncated = True
+            break
 
+    if truncated and warning_callback is not None:
+        warning_callback(_truncated_message(options.max_hits))
+    if options.match_filename and not truncated and not (stop_event is not None and stop_event.is_set()):
+        _add_filename_matches(grouped_results, options, stop_event)
     return _sorted_results(grouped_results, sort_mode)
+
+
+def _candidate_files_for_names(options: SearchOptions, stop_event, engine_exec: str | None):
+    """產生 (根目錄, 相對路徑) 給檔名比對。有 rg 就用 rg --files（比 Python os.walk 快很多）。"""
+    if engine_exec:
+        for root in options.folders:
+            if stop_event is not None and stop_event.is_set():
+                return
+            try:
+                process = _start_rg_process(engine_exec, options, root, files_only=True)
+                out, _err = process.communicate()
+            except OSError:
+                break  # 叫不動 rg 就改走 Python 走訪
+            if process.returncode not in {0, 1, 2}:
+                break
+            for rel in out.split("\0"):
+                if rel:
+                    yield root, Path(rel).as_posix()
+        else:
+            return
+    for root_folder, file_path in _iter_candidate_files(options):
+        yield root_folder, file_path.relative_to(root_folder).as_posix()
+
+
+def _add_filename_matches(
+    results: list[SearchFileResult], options: SearchOptions, stop_event=None, engine_exec: str | None = None
+) -> None:
+    """把檔名符合關鍵字的檔案補進結果；內容已命中的只標記 name_match。
+
+    沿用 Include／Exclude／大小限制／遞迴設定，與內容搜尋的檔案範圍一致。
+    """
+    matcher = _build_matcher(options)
+    # 用（根目錄, 相對路徑）當 key，不必對每個結果呼叫 resolve()（5 萬個檔案時很慢）。
+    by_key = {(str(result.source_folder), result.relative_path): result for result in results}
+    for root_folder, relative_path in _candidate_files_for_names(options, stop_event, engine_exec):
+        if stop_event is not None and stop_event.is_set():
+            break
+        if not matcher(relative_path.rsplit("/", 1)[-1]):
+            continue
+        key = (str(root_folder), relative_path)
+        existing = by_key.get(key)
+        if existing is not None:
+            existing.name_match = True
+            continue
+        result = SearchFileResult(
+            source_folder=root_folder,
+            relative_path=relative_path,
+            full_path=(root_folder / relative_path).resolve(),
+            hits=[],
+            name_match=True,
+        )
+        by_key[key] = result
+        results.append(result)
 
 
 def _search_with_grep_fallback_stream(
@@ -293,12 +375,14 @@ def _search_with_grep_fallback_stream(
     sort_mode: str = "Matches desc",
     emit_result=None,
     stop_event=None,
+    warning_callback=None,
 ) -> list[SearchFileResult]:
     return _search_with_python_fallback_stream(
         options,
         sort_mode=sort_mode,
         emit_result=emit_result,
         stop_event=stop_event,
+        warning_callback=warning_callback,
     )
 
 
@@ -320,9 +404,18 @@ def _iter_searchable_lines(file_path: Path, encoding: str) -> list[str]:
 
 
 def _build_matcher(options: SearchOptions):
-    if options.use_regex:
+    if options.use_regex or options.whole_word:
         flags = 0 if options.case_sensitive else re.IGNORECASE
-        pattern = re.compile(options.text, flags)
+        source = options.text if options.use_regex else re.escape(options.text)
+        if options.whole_word:
+            source = rf"(?<!\w)(?:{source})(?!\w)"
+        pattern = re.compile(source, flags)
+        if not options.use_regex:
+            # 整字比對：先用便宜的子字串判斷擋掉絕大多數行，再跑 regex 確認邊界（50k 檔約快 2 倍）。
+            needle = options.text if options.case_sensitive else options.text.lower()
+            if options.case_sensitive:
+                return lambda content: needle in content and bool(pattern.search(content))
+            return lambda content: needle in content.lower() and bool(pattern.search(content))
         return lambda content: bool(pattern.search(content))
 
     needle = options.text if options.case_sensitive else options.text.lower()

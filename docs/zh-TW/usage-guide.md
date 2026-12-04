@@ -82,6 +82,10 @@ rg-search-gui
 
 勾選後會把 `Containing Text` 視為 regex。
 
+### 也比對檔名
+
+預設關閉。勾選後，**檔名**含搜尋文字的檔案，即使內容沒有命中也會列出。這類檔案在命中數欄顯示「檔名」、不受「最少命中」限制，預覽顯示檔案開頭。範圍照 Include／Exclude／大小／遞迴的設定。
+
 ### File Encoding
 
 預設是 `Auto`。如果你知道目標檔案編碼，可以手動指定，例如 `utf-8` 或 `cp950`。
@@ -127,6 +131,7 @@ rg-search-gui
 - `Recursive`：是否遞迴搜尋子資料夾
 - `Case-sensitive`：是否區分大小寫
 - `Regular Expression`：是否把搜尋文字視為 regex
+- `也比對檔名`：檔名符合也列出，即使內容沒有命中
 - `File Encoding`：使用 `Auto` 或指定編碼，例如 `utf-8`、`cp950`
 - `Max file size (MB)`：略過過大的檔案
 - `Display lines`：控制預覽時顯示的上下文行數
@@ -196,6 +201,10 @@ Windows 預設位置：
 - 降低 `Max file size`
 - 先縮小 `Folders` 範圍
 
+### 搜尋停下來並提示命中超過 20 萬筆
+
+為了控制記憶體與時間，一次搜尋最多收 20 萬筆命中。請縮小資料夾、Include 檔案類型或關鍵字。
+
 ### regex 沒結果
 
 先確認：
@@ -203,3 +212,7 @@ Windows 預設位置：
 - `Regular Expression` 是否有勾選
 - regex 本身是否有效
 - 是否被 `Include/Exclude` 規則過濾掉
+
+## 10. 終端機版（TUI）
+
+終端機版有 `rg-log`（查 log）、`rg-code`（查 Java／SQL）、`rg-search-tui`（全部情境）三個指令，用法見 [README](README.md#方式-4終端機版tui)。
