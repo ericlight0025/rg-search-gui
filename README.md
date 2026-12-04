@@ -85,7 +85,7 @@ Prefer staying in the terminal? The TUI uses the same search engine with a keybo
 | `rg-code` | Java / SQL source | cyan | Code preset (`*.js;*.jsp;*.java;*.xml;*.sql`), also match file names, whole-word toggle, mapper `.xml` hits show the whole `<select id>` block with `namespace.id`, preview-on-top layout |
 | `rg-search-tui` | everything | default | all presets |
 
-Layout: the search box is at the top of the right pane with a one-line scope summary; the left pane only holds settings (preset, folders, include / exclude, toggles) and folds with `F4` (it also folds after each search and remembers its state). `F6` cycles five layouts: preview on top (default for `rg-code`), standard, side by side, focus on preview, list only. Click a file name in the list to open it (VS Code at the first hit, otherwise the default app).
+Layout: the search box is at the top of the right pane with a one-line scope summary; the left pane only holds settings (preset, folders, include / exclude, toggles) and folds with `F4` (it also folds after each search and remembers its state). `F6` cycles five layouts: preview on top (default for `rg-code`), standard, side by side, focus on preview, list only. Click a file name in the list to open it (VS Code at the first hit; without VS Code, text files open in Notepad and executables are only revealed in Explorer, never run).
 
 The TUI tops out at 200,000 hits per search and shows a warning when it stops; narrow the folder, file type or keyword.
 

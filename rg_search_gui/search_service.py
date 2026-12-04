@@ -98,7 +98,8 @@ def _start_rg_process(
     engine_exec: str, options: SearchOptions, root: Path, encoding: str | None = None, files_only: bool = False
 ) -> subprocess.Popen[str]:
     # --glob-case-insensitive：Windows 檔名不分大小寫，排除 Node_Modules 也要生效。
-    common = ["--null", "--color", "never", "--hidden", "--no-ignore", "--glob-case-insensitive"]
+    # --no-config：不讀 RIPGREP_CONFIG_PATH 指到的設定檔（裡面可以放 --pre 讓 rg 對每個檔案執行任意程式）。
+    common = ["--no-config", "--null", "--color", "never", "--hidden", "--no-ignore", "--glob-case-insensitive"]
     if files_only:
         # 只列出符合 Include／Exclude 的檔案路徑（NUL 分隔），給「也比對檔名」用。
         cmd = [engine_exec, "--files", *common]

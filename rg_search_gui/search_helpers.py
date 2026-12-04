@@ -40,6 +40,25 @@ _SQL_KEYWORD_RE = re.compile(
 )
 
 
+# 終端機控制字元（保留 Tab）。檔案內容或檔名裡的 ESC 序列若原樣送到終端機，
+# 可以改剪貼簿（OSC 52）、改標題、移動游標偽造畫面；顯示前一律換成 �（長度不變，標色位置不受影響）。
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0a-\x1f\x7f-\x9f]")
+
+
+def strip_control_chars(text: str) -> str:
+    return _CONTROL_CHARS_RE.sub("\ufffd", text)
+
+
+# 預覽標色用 Python re 重跑查詢；rg 是線性引擎，同一個 regex 在 Python 可能回溯爆炸，卡住畫面。
+# 只掃每行前段，並略過「量詞群組裡又有量詞」這類典型會爆的寫法（例如 (\w+\s?)+$）。
+_MAX_REGEX_SPAN_CHARS = 2000
+_NESTED_QUANTIFIER_RE = re.compile(r"\((?:[^()\\]|\\.)*(?:[+*]|\{\d*,)(?:[^()\\]|\\.)*\)\s*(?:[+*]|\{\d*,)")
+
+
+def regex_may_backtrack(pattern: str) -> bool:
+    return bool(_NESTED_QUANTIFIER_RE.search(pattern))
+
+
 def _split_patterns(raw_text: str) -> list[str]:
     normalized = raw_text.replace("\n", ";").replace(",", ";")
     return [part.strip() for part in normalized.split(";") if part.strip()]
@@ -185,9 +204,12 @@ def _find_match_spans(content: str, query: str, case_sensitive: bool, use_regex:
         return []
 
     if use_regex:
+        if regex_may_backtrack(query):
+            return []
         try:
             flags = 0 if case_sensitive else re.IGNORECASE
-            return [(match.start(), match.end()) for match in re.finditer(query, content, flags)]
+            head = content[:_MAX_REGEX_SPAN_CHARS]
+            return [(match.start(), match.end()) for match in re.finditer(query, head, flags)]
         except re.error:
             return []
 

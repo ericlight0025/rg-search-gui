@@ -8,15 +8,13 @@ from __future__ import annotations
 
 import codecs
 import json
-import os
 import re
-import shutil
-import subprocess
 import threading
 import time
 from datetime import datetime
 from pathlib import Path
 
+from rich.markup import escape
 from rich.text import Text
 from textual import events, on, work
 from textual.app import App, ComposeResult
@@ -28,7 +26,8 @@ from textual.widgets import Checkbox, DataTable, Footer, Header, Input, Label, R
 
 from rg_search_gui.engine_detection import _detect_engine_info
 from rg_search_gui.models import SearchFileResult, SearchHit, SearchOptions
-from rg_search_gui.search_helpers import _find_match_spans, _split_patterns, find_mapper_block
+from rg_search_gui.open_helpers import find_vscode, open_in_vscode, open_path_safely
+from rg_search_gui.search_helpers import _find_match_spans, _split_patterns, find_mapper_block, strip_control_chars
 from rg_search_gui.search_service import (
     _is_rg_engine,
     _search_with_python_fallback_stream,
@@ -124,6 +123,7 @@ def _level_of(content: str) -> str | None:
 
 
 def _style_line(content: str, base: str, query: str, case: bool, regex: bool, mark: bool) -> Text:
+    content = strip_control_chars(content)
     body = Text(content, style=base)
     m = LEVEL_RE.search(content[:80])
     if m:
@@ -215,9 +215,10 @@ class FullView(ModalScreen):
                     self._lines.append((n, raw.rstrip("\r\n")))
                 if n >= end:
                     break
-        self.query_one("#fv-title", Static).update(
-            f"完整檢視  {self._path.name}  第 {self._line:,} 行（上下各 {FULL_VIEW_RADIUS} 行）   Esc 返回"
-        )
+        # 用 Text 而不是字串：檔名含 [ ] 時會被當成 markup（[/] 會讓畫面當掉）。
+        self.query_one("#fv-title", Static).update(Text(
+            f"完整檢視  {strip_control_chars(self._path.name)}  第 {self._line:,} 行（上下各 {FULL_VIEW_RADIUS} 行）   Esc 返回"
+        ))
         log = self.query_one("#fv-log", RichLog)
         target = 0
         for i, (n, content) in enumerate(self._lines):
@@ -417,7 +418,7 @@ class RgSearchTui(App):
                 match_name.display = MODES[self._mode]["filename_option"]  # log 用不到，不顯示
                 yield match_name
                 yield Checkbox("整字比對", self._saved_flags["whole_word"], id="whole_word")
-                yield Static(f"引擎：{self._engine_label()}\n編碼：{self._encoding}\n按 F4 收起設定、? 看所有快捷鍵", id="engine")
+                yield Static(Text(f"引擎：{self._engine_label()}\n編碼：{self._encoding}\n按 F4 收起設定、? 看所有快捷鍵"), id="engine")
             with Vertical(id="main"):
                 # 搜尋框固定在右上最上面；旁邊一行摘要，設定收起來也知道搜哪裡。
                 with Horizontal(id="searchbar"):
@@ -600,7 +601,7 @@ class RgSearchTui(App):
                 size, mtime = f"{st.st_size / 1048576:,.1f} MB", datetime.fromtimestamp(st.st_mtime).strftime("%m-%d %H:%M")
             except OSError:
                 size = mtime = "-"
-            parent, _, name = r.relative_path.rpartition("/")
+            parent, _, name = strip_control_chars(r.relative_path).rpartition("/")
             label = Text()
             if parent:
                 label.append(parent + "/", style="#5c6578")
@@ -905,9 +906,9 @@ class RgSearchTui(App):
             y += 1
         pages = (len(hits) - 1) // PAGE + 1
         title = Text()
-        title.append(f"{result.relative_path}", style="bold #7aa2f7")
+        title.append(strip_control_chars(result.relative_path), style="bold #7aa2f7")
         if block:
-            title.append(f"  {block[2]}", style="bold #9ece6a")
+            title.append(f"  {strip_control_chars(block[2])}", style="bold #9ece6a")
         title.append(f"   第 {self._hit_idx + 1:,} / {len(hits):,} 筆", style="bold #e0af68")
         title.append(f"   第 {current_line:,} 行", style="#8b95a7")
         if pages > 1:
@@ -981,24 +982,26 @@ class RgSearchTui(App):
             self._open_file(result.full_path, hits[0].line_number if hits else 1)
 
     def _open_file(self, path: Path, line: int) -> None:
-        """有 VS Code 就開到那一行；沒有就用系統預設程式開。"""
-        code = shutil.which("code")
+        """有 VS Code 就開到那一行；沒有就只用文字編輯器開文字檔，不交給 Windows 檔案關聯（.js 會被執行）。"""
+        name = escape(strip_control_chars(path.name))
+        code = find_vscode()
         try:
             if code:
-                subprocess.Popen([code, "-g", f"{path}:{line}"])
-                self.notify(f"已用 VS Code 開啟 {path.name} 第 {line:,} 行")
+                open_in_vscode(code, path, line)
+                self.notify(f"已用 VS Code 開啟 {name} 第 {line:,} 行")
                 return
-            if os.name == "nt":
-                os.startfile(path)  # type: ignore[attr-defined]
-            else:
-                opener = shutil.which("open") or shutil.which("xdg-open")
-                if not opener:
-                    self.notify("找不到 VS Code（code 指令）或系統開啟程式", severity="warning")
-                    return
-                subprocess.Popen([opener, str(path)])
-            self.notify(f"已開啟 {path.name}")
+            outcome = open_path_safely(path)
         except OSError as exc:
-            self.notify(f"開啟失敗：{exc}", severity="error")
+            self.notify(f"開啟失敗：{escape(strip_control_chars(str(exc)))}", severity="error")
+            return
+        if outcome == "open_text":
+            self.notify(f"已用文字編輯器開啟 {name}")
+        elif outcome == "reveal":
+            self.notify(f"{name} 是可執行或腳本檔，不直接開啟，已在檔案總管中選取", severity="warning")
+        elif outcome == "cancelled":
+            self.notify(f"{name} 不是文字檔，為避免執行不直接開啟；可按 Enter 完整檢視", severity="warning")
+        else:
+            self.notify("找不到 VS Code 或文字編輯器", severity="warning")
 
     def action_copy_hit(self) -> None:
         cur = self._current()
@@ -1019,7 +1022,7 @@ class RgSearchTui(App):
             for result, hits in self._view:
                 for h in hits:
                     fh.write(f"{result.relative_path}:{h.line_number}: {h.content}\n")
-        self.notify(f"已匯出 {sum(len(h) for _, h in self._view):,} 筆到 {out}")
+        self.notify(f"已匯出 {sum(len(h) for _, h in self._view):,} 筆到 {escape(str(out))}")
 
     def action_focus_query(self) -> None:
         self.query_one("#query", Input).focus()
@@ -1038,5 +1041,6 @@ class RgSearchTui(App):
         self.push_screen(HelpScreen())
 
     def _set_status(self, text: str) -> None:
-        self.query_one("#status", Static).update(text)
+        # 狀態列會帶查詢字與 rg 的錯誤訊息（含檔名），用 Text 顯示，不當成 markup。
+        self.query_one("#status", Static).update(Text(strip_control_chars(text)))
 
