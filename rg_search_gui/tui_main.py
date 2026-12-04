@@ -29,6 +29,9 @@ def _build_parser(mode: str = "all") -> argparse.ArgumentParser:
     parser.add_argument("-x", "--exclude", default=None, help="排除的檔案樣式，多個用 ; 分隔（預設：依情境，查 log 是 *.gz）")
     parser.add_argument("-p", "--preset", default=None, choices=PRESET_CHOICES[mode], help="情境（預設：上次的情境）")
     parser.add_argument("-e", "--encoding", default="Auto", help="檔案編碼：Auto、utf-8、big5 等（預設：Auto）")
+    if mode != "log":
+        parser.add_argument("-n", "--name-only", action="store_true", default=None,
+                            help="只查檔名：不讀檔案內容，只列出檔名符合關鍵字的檔案")
     return parser
 
 
@@ -48,6 +51,7 @@ def main(argv: list[str] | None = None, mode: str = "all") -> int:
         auto_search=bool(args.query),
         preset={"log": "查 log", "code": "查 Code", "sql": "查 SQL", "java": "查 Java"}.get(args.preset or ""),
         mode=mode,
+        filename_only=getattr(args, "name_only", None),
     )
     app.run()
     return 0

@@ -12,6 +12,7 @@ English README: [../../README.md](../../README.md)
 - 支援 include / exclude pattern
 - 支援大小寫敏感與 regex
 - 可勾選「也比對檔名」：檔名含關鍵字的檔案，即使內容沒命中也列出
+- 終端機版可勾選「只查檔名（不查內容）」：不讀檔案內容，只列出檔名符合的檔案（與「也比對檔名」擇一）
 - 支援搜尋中即時串流顯示結果
 - 支援命中內容預覽與簡單語法高亮
 - 主畫面採用接近 VS Code 的左右工作區配置
@@ -61,7 +62,7 @@ python -m rg_search_gui
 
 ![TUI 畫面](../assets/tui-preview.png)
 
-精簡版面：搜尋框固定在右上最上面，旁邊一行顯示目前情境與範圍。左邊只放設定：情境（查 log、查 Code、查 SQL、查 Java、自訂）、資料夾、包含／排除、勾選項目，按 `F4`（或 `Ctrl+B`）收合，每次搜尋後自動收起；下次開啟沿用上次設定（存在 `~/.rg_search_tui/settings.json`），已設定過就直接收起。也可以用 `-p code`（或 `sql`／`java`／`log`）直接指定情境。勾「整字比對」搜 `USER_ID` 不會命中 `USER_ID_OLD`。ERROR/WARN 層級篩選只在「查 log」顯示。
+精簡版面：搜尋框固定在右上最上面，旁邊一行顯示目前情境與範圍。左邊只放設定：情境（查 log、查 Code、查 SQL、查 Java、自訂）、資料夾、包含／排除、勾選項目，按 `F4`（或 `Ctrl+B`）收合，每次搜尋後自動收起；下次開啟沿用上次設定（存在 `~/.rg_search_tui/settings.json`），已設定過就直接收起。也可以用 `-p code`（或 `sql`／`java`／`log`）直接指定情境。勾「整字比對」搜 `USER_ID` 不會命中 `USER_ID_OLD`。勾「只查檔名（不查內容）」（或 `-n`）只列出檔名符合的檔案，不讀內容，適合找 `PolicyMapper.xml` 這類檔案；大小寫、整字、Regex 設定照樣套用在檔名上，命中數欄顯示「檔名」，預覽顯示檔案開頭。ERROR/WARN 層級篩選只在「查 log」顯示。
 
 ![精簡後的 TUI](../assets/tui-simplified.png)
 

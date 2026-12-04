@@ -13,6 +13,7 @@ from pathlib import Path
 from rg_search_gui.models import SearchFileResult, SearchHit, SearchOptions
 from rg_search_gui.search_helpers import (
     MATCH_ALL_INCLUDE_PATTERNS,
+    regex_may_backtrack,
     _clone_results,
     _matches_exclude,
     _matches_include,
@@ -151,6 +152,8 @@ def _search_with_rg_stream(
     process_callback=None,
     warning_callback=None,
 ) -> list[SearchFileResult]:
+    if options.filename_only:
+        return _search_filenames_only(options, sort_mode, emit_result, stop_event, warning_callback, engine_exec)
     grouped_results: dict[str, SearchFileResult] = {}
     seen_lines: set[tuple[str, int]] = set()
     match_count = 0
@@ -274,6 +277,8 @@ def _search_with_python_fallback_stream(
     stop_event=None,
     warning_callback=None,
 ) -> list[SearchFileResult]:
+    if options.filename_only:
+        return _search_filenames_only(options, sort_mode, emit_result, stop_event, warning_callback)
     truncated = False
     grouped_results: list[SearchFileResult] = []
     seen_paths: set[str] = set()
@@ -340,6 +345,55 @@ def _candidate_files_for_names(options: SearchOptions, stop_event, engine_exec: 
         yield root_folder, file_path.relative_to(root_folder).as_posix()
 
 
+def _match_names_with_rg(engine_exec: str, names: list[str], options: SearchOptions) -> set[int] | None:
+    """用 rg 比對檔名（一行一個，從 stdin 餵進去），回傳符合的索引。
+
+    跟內容搜尋同一套 regex 語法，而且 rg 是線性引擎，惡意檔名不會讓比對卡住。叫不動 rg 時回傳 None。
+    """
+    cmd = [engine_exec, "--no-config", "--line-number", "--no-filename", "--color", "never"]
+    if not options.case_sensitive:
+        cmd.append("--ignore-case")
+    if not options.use_regex:
+        cmd.append("--fixed-strings")
+    if options.whole_word:
+        cmd.append("--word-regexp")
+    cmd.extend(["-e", options.text, "-"])
+    # Windows 檔名不會有換行；其他系統的檔名若含換行，換成空白，避免一個檔名被拆成兩行。
+    payload = "\n".join(name.replace("\n", " ").replace("\r", " ") for name in names) + "\n"
+    try:
+        process = subprocess.run(
+            cmd, input=payload, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False
+        )
+    except OSError:
+        return None
+    if process.returncode not in {0, 1}:
+        if "regex parse error" in process.stderr:
+            raise RuntimeError(f"正規表示式語法錯誤（rg 不支援 look-around 等語法）：\n{process.stderr.strip()}")
+        return None
+    matched: set[int] = set()
+    for line in process.stdout.splitlines():
+        number, _, _rest = line.partition(":")
+        if number.isdigit():
+            matched.add(int(number) - 1)
+    return matched
+
+
+def _filename_matches(options: SearchOptions, stop_event=None, engine_exec: str | None = None):
+    """產生 (根目錄, 相對路徑)：檔名（不含資料夾）符合關鍵字、且在 Include／Exclude 範圍內的檔案。"""
+    # dict.fromkeys：去掉重複（rg 中途失敗改走 Python 時，前面的資料夾可能列過一次）。
+    candidates = list(dict.fromkeys(_candidate_files_for_names(options, stop_event, engine_exec)))
+    if stop_event is not None and stop_event.is_set():
+        return
+    names = [relative_path.rsplit("/", 1)[-1] for _root, relative_path in candidates]
+    matched = _match_names_with_rg(engine_exec, names, options) if engine_exec and names else None
+    if matched is None:
+        matcher = _build_matcher(options)
+        matched = {index for index, name in enumerate(names) if matcher(name)}
+    for index in sorted(matched):
+        if 0 <= index < len(candidates):
+            yield candidates[index]
+
+
 def _add_filename_matches(
     results: list[SearchFileResult], options: SearchOptions, stop_event=None, engine_exec: str | None = None
 ) -> None:
@@ -347,14 +401,11 @@ def _add_filename_matches(
 
     沿用 Include／Exclude／大小限制／遞迴設定，與內容搜尋的檔案範圍一致。
     """
-    matcher = _build_matcher(options)
     # 用（根目錄, 相對路徑）當 key，不必對每個結果呼叫 resolve()（5 萬個檔案時很慢）。
     by_key = {(str(result.source_folder), result.relative_path): result for result in results}
-    for root_folder, relative_path in _candidate_files_for_names(options, stop_event, engine_exec):
+    for root_folder, relative_path in _filename_matches(options, stop_event, engine_exec):
         if stop_event is not None and stop_event.is_set():
             break
-        if not matcher(relative_path.rsplit("/", 1)[-1]):
-            continue
         key = (str(root_folder), relative_path)
         existing = by_key.get(key)
         if existing is not None:
@@ -369,6 +420,37 @@ def _add_filename_matches(
         )
         by_key[key] = result
         results.append(result)
+
+
+def _search_filenames_only(
+    options: SearchOptions,
+    sort_mode: str = "Matches desc",
+    emit_result=None,
+    stop_event=None,
+    warning_callback=None,
+    engine_exec: str | None = None,
+) -> list[SearchFileResult]:
+    """只查檔名：不讀任何檔案內容，只用 rg --files（沒有 rg 就走 Python）列出範圍內的檔案再比對檔名。"""
+    results: list[SearchFileResult] = []
+    for root_folder, relative_path in _filename_matches(options, stop_event, engine_exec):
+        if stop_event is not None and stop_event.is_set():
+            break
+        results.append(
+            SearchFileResult(
+                source_folder=root_folder,
+                relative_path=relative_path,
+                full_path=(root_folder / relative_path).resolve(),
+                hits=[],
+                name_match=True,
+            )
+        )
+        if options.max_hits and len(results) >= options.max_hits:
+            if warning_callback is not None:
+                warning_callback(_truncated_message(options.max_hits))
+            break
+    if emit_result and results:
+        emit_result(_clone_results(results), len(results), results[-1].relative_path)
+    return _sorted_results(results, sort_mode)
 
 
 def _search_with_grep_fallback_stream(
@@ -405,6 +487,9 @@ def _iter_searchable_lines(file_path: Path, encoding: str) -> list[str]:
 
 
 def _build_matcher(options: SearchOptions):
+    if options.use_regex and regex_may_backtrack(options.text):
+        # 沒有 rg 時才會用 Python re；巢狀量詞遇到特定內容會回溯爆炸，整個搜尋卡住。
+        raise RuntimeError("這個正規表示式有巢狀量詞（例如 (a+)+），沒有 rg 時可能卡住，請改寫或安裝 rg。")
     if options.use_regex or options.whole_word:
         flags = 0 if options.case_sensitive else re.IGNORECASE
         source = options.text if options.use_regex else re.escape(options.text)

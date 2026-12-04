@@ -19,6 +19,10 @@
 
 ### Added
 
+- TUI "只查檔名（不查內容）" toggle and `-n` / `--name-only` (rg-code, rg-search-tui): lists files whose name matches without reading content, using `rg --files` with the include / exclude / folder settings; case, whole-word and regex apply to the name; mutually exclusive with 也比對檔名; remembered in settings
+- File-name matching (both toggles) now runs through `rg` when available (same regex syntax as content search, no Python backtracking); the Python fallback rejects nested-quantifier regexes
+- TUI preview reads at most 10,000 characters per line and stops after 2 MB of one line, so a binary or minified file listed by name cannot exhaust memory
+
 - Terminal UI `rg-search-tui` (Textual) for large log folders: left search options, top-right file list, bottom-right hit preview
 - Hit navigation across files (`n` / `N`, `]` / `[`), level filter (ERROR / ERROR+WARN), refine-in-results with exclusions, adjustable context, full-file view
 - Open in VS Code at the hit line, copy hit with context, export filtered hits, search history

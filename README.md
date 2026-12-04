@@ -48,6 +48,7 @@ It is built for the common cases where opening a GUI is faster than rebuilding t
 - Include / exclude file patterns
 - Case-sensitive and regex search
 - Optional "Also match file names" so files whose name contains the keyword are listed even when their content has no hit
+- TUI "只查檔名" (file names only, `-n`): lists files whose name matches without reading any content; case, whole-word and regex apply to the name
 - Stream results while searching
 - Preview hits with lightweight syntax highlighting
 - VS Code-inspired split layout with a dedicated left search sidebar
@@ -215,7 +216,7 @@ Measured with `rg` on a 4-core machine, simulated source trees of 1,000 to 50,00
 2. The UI loads persisted settings and detects whether `rg`, `grep`, or no engine is available.
 3. The user selects folders and enters the search text from the left `搜尋` tab, then switches to the left `設定` tab if regex, encoding, preview theme, or file size limits need adjustment.
 4. The UI builds a `SearchOptions` payload and starts the search in a background thread so the window stays responsive.
-5. `search_service.py` runs `rg` (plain-text output with `--null --stats`) when available, or falls back to `grep` / Python helpers, then streams grouped matches back to the UI. It stops at 200,000 hits (`SearchOptions.max_hits`) and reports a warning. When "Also match file names" is on, it adds name-only matches using `rg --files`.
+5. `search_service.py` runs `rg` (plain-text output with `--null --stats`) when available, or falls back to `grep` / Python helpers, then streams grouped matches back to the UI. It stops at 200,000 hits (`SearchOptions.max_hits`) and reports a warning. When "Also match file names" is on, it adds name-only matches using `rg --files`; with "file names only" it skips the content search. File names are matched by piping them to `rg` (same regex syntax as the content search, linear time), or by Python `re` when `rg` is missing.
 6. The UI refreshes the upper-right file list, lower-right preview panel, filters, and summary fields while the search is running and after it completes.
 
 ## Packaging Notes
