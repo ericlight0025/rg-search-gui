@@ -234,6 +234,33 @@ class TuiTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(app.query_one("#regex", Checkbox).value)
             self.assertTrue(app.query_one("#case", Checkbox).value)
 
+    async def test_sql_preset_collapses_advanced_and_remembers_settings(self) -> None:
+        (self.logs / "POLICY_MAIN.sql").write_text("select 1 from dual\n", encoding="utf-8")
+        (self.logs / "q.xml").write_text("<select>select * from policy_main</select>\n", encoding="utf-8")
+        app = self._app("policy_main")
+        async with app.run_test(size=(160, 40)) as pilot:
+            # 第一次沒有存檔：進階設定展開
+            self.assertFalse(app.query_one("#advanced").collapsed)
+            app.query_one("#preset").value = "查 SQL"
+            await pilot.pause()
+            self.assertEqual(app.query_one("#include", Input).value, "*.sql;*.xml")
+            self.assertTrue(app.query_one("#match_filename", Checkbox).value)
+            self.assertNotIn("ERROR", str(app.query_one("#filterbar").render()))
+            await self._search(app, pilot)
+            self.assertTrue(app.query_one("#advanced").collapsed)
+            names = {r.full_path.name for r, _ in app._view}
+            self.assertEqual(names, {"POLICY_MAIN.sql", "q.xml"})
+            await pilot.press("f4")
+            self.assertFalse(app.query_one("#advanced").collapsed)
+
+        # 第二次開：沿用情境與範圍，進階設定一開始就收起來
+        app2 = RgSearchTui(query="x")
+        async with app2.run_test(size=(160, 40)):
+            self.assertEqual(app2._preset, "查 SQL")
+            self.assertEqual(app2.query_one("#folders", Input).value, str(self.logs))
+            self.assertTrue(app2.query_one("#advanced").collapsed)
+            self.assertIn("*.sql;*.xml", str(app2.query_one("#scope").render()))
+
 
 @unittest.skipUnless(HAS_TEXTUAL, "需要 textual")
 class EncodingDetectionTest(unittest.TestCase):
@@ -253,7 +280,8 @@ class EncodingDetectionTest(unittest.TestCase):
 class TuiMainArgsTest(unittest.TestCase):
     def test_parser_defaults_and_options(self) -> None:
         args = _build_parser().parse_args([])
-        self.assertEqual((args.folders, args.query, args.include, args.encoding), (["."], "", "*.log", "Auto"))
+        # 沒給的參數是 None，交給 TUI 用上次的設定或情境預設。
+        self.assertEqual((args.folders, args.query, args.include, args.encoding, args.preset), ([], "", None, "Auto", None))
         args = _build_parser().parse_args(["D:/logs", "E:/old", "-q", "timeout", "-g", "*.txt", "-e", "big5"])
         self.assertEqual(args.folders, ["D:/logs", "E:/old"])
         self.assertEqual((args.query, args.include, args.encoding), ("timeout", "*.txt", "big5"))
