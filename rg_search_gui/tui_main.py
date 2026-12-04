@@ -18,7 +18,7 @@ DESCRIPTIONS = {
     "log": "用 ripgrep 搜尋大量 log 的終端機介面。",
     "code": "用 ripgrep 搜尋 Java／SQL 原始碼的終端機介面。",
 }
-PRESET_CHOICES = {"all": ["log", "sql", "java"], "log": ["log"], "code": ["sql", "java"]}
+PRESET_CHOICES = {"all": ["log", "sql", "java"], "log": ["log"], "code": ["code", "sql", "java"]}
 
 
 def _build_parser(mode: str = "all") -> argparse.ArgumentParser:
@@ -46,7 +46,7 @@ def main(argv: list[str] | None = None, mode: str = "all") -> int:
         exclude=args.exclude,
         encoding=args.encoding,
         auto_search=bool(args.query),
-        preset={"log": "查 log", "sql": "查 SQL", "java": "查 Java"}.get(args.preset or ""),
+        preset={"log": "查 log", "code": "查 Code", "sql": "查 SQL", "java": "查 Java"}.get(args.preset or ""),
         mode=mode,
     )
     app.run()

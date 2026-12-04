@@ -82,7 +82,7 @@ Prefer staying in the terminal? The TUI uses the same search engine with a keybo
 | Command | For | Bars | Defaults |
 |---|---|---|---|
 | `rg-log` | log folders | green | `*.log`, ERROR/WARN level filter, newest files first |
-| `rg-code` | Java / SQL source | cyan | SQL preset (`*.sql;*.xml`), also match file names, preview-on-top layout |
+| `rg-code` | Java / SQL source | cyan | Code preset (`*.js;*.jsp;*.java;*.xml;*.sql`), also match file names, whole-word toggle, mapper `.xml` hits show the whole `<select id>` block with `namespace.id`, preview-on-top layout |
 | `rg-search-tui` | everything | default | all presets |
 
 Layout: the search box is at the top of the right pane with a one-line scope summary; the left pane only holds settings (preset, folders, include / exclude, toggles) and folds with `F4` (it also folds after each search and remembers its state). `F6` cycles five layouts: preview on top (default for `rg-code`), standard, side by side, focus on preview, list only. Click a file name in the list to open it (VS Code at the first hit, otherwise the default app).
@@ -95,7 +95,7 @@ The TUI tops out at 200,000 hits per search and shows a warning when it stops; n
 ```bash
 pip install -e .[tui]
 rg-log D:\logs -q timeout
-rg-code D:\src -q POLICY_MAIN -p sql
+rg-code D:\src -q POLICY_MAIN -p code
 # or on Windows: run_rg_log.bat / run_rg_code.bat / run_rg_search_tui.bat
 ```
 
