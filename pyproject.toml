@@ -32,6 +32,8 @@ tui = ["textual>=0.80"]
 [project.scripts]
 rg-search-gui = "rg_search_gui.main:main"
 rg-search-tui = "rg_search_gui.tui_main:main"
+rg-log = "rg_search_gui.tui_main:main_log"
+rg-code = "rg_search_gui.tui_main:main_code"
 
 [tool.setuptools]
 include-package-data = true

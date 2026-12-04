@@ -309,6 +309,47 @@ class TuiTestCase(unittest.IsolatedAsyncioTestCase):
 
 
 @unittest.skipUnless(HAS_TEXTUAL, "需要 textual")
+class ModeTest(unittest.IsolatedAsyncioTestCase):
+    """rg-log / rg-code：同一個 App，不同情境、預設值、配色與設定檔。"""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp())
+        self.history_patch = patch.object(tui, "HISTORY_FILE", self.tmp / "history.json")
+        self.history_patch.start()
+
+    def tearDown(self) -> None:
+        self.history_patch.stop()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    async def test_log_mode(self) -> None:
+        app = RgSearchTui(str(self.tmp), "x", mode="log")
+        async with app.run_test(size=(160, 40)):
+            self.assertTrue(app.screen.has_class("mode-log"))
+            self.assertIn("RG Log", app.title)
+            self.assertEqual(app._preset, "查 log")
+            self.assertEqual(app._layout, "standard")
+            self.assertEqual(tui.SORTS[app._sort_i], "修改時間")
+            self.assertFalse(app.query_one("#match_filename").display)
+            self.assertIn("ERROR", str(app.query_one("#filterbar").render()))
+            self.assertEqual([v for v, _ in app.query_one("#preset")._options if v], ["查 log", "自訂"])
+
+    async def test_code_mode_and_separate_settings(self) -> None:
+        app = RgSearchTui(str(self.tmp), "x", mode="code")
+        async with app.run_test(size=(160, 40)) as pilot:
+            self.assertTrue(app.screen.has_class("mode-code"))
+            self.assertEqual(app._preset, "查 SQL")
+            self.assertEqual(app._layout, "flip")
+            self.assertTrue(app.query_one("#match_filename", Checkbox).value)
+            self.assertNotIn("ERROR", str(app.query_one("#filterbar").render()))
+            app.query_one("#query", Input).focus()
+            await pilot.press("enter")
+            await pilot.pause(0.3)
+        self.assertTrue((self.tmp / "settings-code.json").exists())
+        self.assertFalse((self.tmp / "settings-log.json").exists())
+        self.assertFalse((self.tmp / "settings.json").exists())
+
+
+@unittest.skipUnless(HAS_TEXTUAL, "需要 textual")
 class EncodingDetectionTest(unittest.TestCase):
     def test_detects_utf8_big5_and_explicit(self) -> None:
         tmp = Path(tempfile.mkdtemp())
@@ -325,6 +366,8 @@ class EncodingDetectionTest(unittest.TestCase):
 
 class TuiMainArgsTest(unittest.TestCase):
     def test_parser_defaults_and_options(self) -> None:
+        self.assertEqual(_build_parser("log").prog, "rg-log")
+        self.assertEqual(_build_parser("code").parse_args(["-p", "sql"]).preset, "sql")
         args = _build_parser().parse_args([])
         # 沒給的參數是 None，交給 TUI 用上次的設定或情境預設。
         self.assertEqual((args.folders, args.query, args.include, args.encoding, args.preset), ([], "", None, "Auto", None))

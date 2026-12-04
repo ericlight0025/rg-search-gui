@@ -65,14 +65,27 @@ LAYOUTS: list[tuple[str, str]] = [
 DEFAULT_LAYOUT = "flip"
 
 
-def _settings_file() -> Path:
-    # 跟搜尋歷史放同一個資料夾（測試 patch HISTORY_FILE 時也一起換掉）。
-    return HISTORY_FILE.with_name("settings.json")
+# 模式：rg-log 與 rg-code 共用同一個 App 與搜尋核心，只差情境、預設值與配色。
+# rg-search-tui 是 "all"，保留原本全部情境的行為。
+MODES: dict[str, dict] = {
+    "all": {"title": "RG Search TUI", "presets": list(PRESETS), "preset": DEFAULT_PRESET,
+            "layout": DEFAULT_LAYOUT, "sort": 0, "filename_option": True},
+    "log": {"title": "RG Log  ·  log 搜尋", "presets": ["查 log", "自訂"], "preset": "查 log",
+            "layout": "standard", "sort": 2, "filename_option": False},
+    "code": {"title": "RG Code  ·  Java／SQL 搜尋", "presets": ["查 SQL", "查 Java", "自訂"], "preset": "查 SQL",
+             "layout": "flip", "sort": 0, "filename_option": True},
+}
 
 
-def _load_tui_settings() -> dict:
+def _settings_file(mode: str = "all") -> Path:
+    # 跟搜尋歷史放同一個資料夾（測試 patch HISTORY_FILE 時也一起換掉）；各模式各存一份。
+    name = "settings.json" if mode == "all" else f"settings-{mode}.json"
+    return HISTORY_FILE.with_name(name)
+
+
+def _load_tui_settings(mode: str = "all") -> dict:
     try:
-        data = json.loads(_settings_file().read_text(encoding="utf-8"))
+        data = json.loads(_settings_file(mode).read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
     except Exception:  # noqa: BLE001
         return {}
@@ -284,6 +297,17 @@ class RgSearchTui(App):
     #body.focus #files-pane, #body.focus #files { max-height: 7; }
     #body.list #files-pane { height: 1fr; max-height: 100%; }
     #body.list #preview-pane { display: none; }
+    /* 模式配色：log 琥珀、code 青藍，一眼分辨開的是哪一個 */
+    Screen.mode-log Header { background: #6b3f0c; color: #ffe2b3; }
+    Screen.mode-log #infobar, Screen.mode-log #preview-title { background: #3a2610; }
+    Screen.mode-log #status { color: #ffcf8a; }
+    Screen.mode-log Footer { background: #2a1d0e; }
+    Screen.mode-log #query:focus, Screen.mode-log #files:focus, Screen.mode-log #preview:focus { border: tall #e0af68; }
+    Screen.mode-code Header { background: #0b4a5e; color: #cdf3ff; }
+    Screen.mode-code #infobar, Screen.mode-code #preview-title { background: #0f3040; }
+    Screen.mode-code #status { color: #9ee6ff; }
+    Screen.mode-code Footer { background: #0c2330; }
+    Screen.mode-code #query:focus, Screen.mode-code #files:focus, Screen.mode-code #preview:focus { border: tall #4fd1ff; }
     """
     BINDINGS = [
         Binding("n", "next_hit", "下一筆"),
@@ -320,15 +344,20 @@ class RgSearchTui(App):
         encoding: str = "Auto",
         auto_search: bool = False,
         preset: str | None = None,
+        mode: str = "all",
     ) -> None:
         super().__init__()
-        # 沒從命令列指定的欄位，沿用上次存下的設定；都沒有就用「查 log」情境。
-        saved = _load_tui_settings()
-        if preset not in PRESETS:
-            preset = saved.get("preset") if saved.get("preset") in PRESETS else None
+        self._mode = mode if mode in MODES else "all"
+        cfg = MODES[self._mode]
+        self.title = cfg["title"]
+        self._presets = cfg["presets"]
+        # 沒從命令列指定的欄位，沿用上次存下的設定；都沒有就用模式的預設情境。
+        saved = _load_tui_settings(self._mode)
+        if preset not in self._presets:
+            preset = saved.get("preset") if saved.get("preset") in self._presets else None
         if preset is None:
-            preset = "自訂" if (include is not None or exclude is not None) else DEFAULT_PRESET
-        base = PRESETS.get(preset) or PRESETS[DEFAULT_PRESET]
+            preset = "自訂" if (include is not None or exclude is not None) else cfg["preset"]
+        base = PRESETS.get(preset) or PRESETS[cfg["preset"]]
         self._preset = preset
         self._has_saved = bool(saved)
         self._folder = folder if folder is not None else saved.get("folders", ".")
@@ -336,12 +365,13 @@ class RgSearchTui(App):
         self._include = include if include is not None else saved.get("include", base.get("include", "*.log"))
         self._exclude = exclude if exclude is not None else saved.get("exclude", base.get("exclude", "*.gz"))
         layout_keys = [key for _name, key in LAYOUTS]
-        self._layout = saved.get("layout") if saved.get("layout") in layout_keys else DEFAULT_LAYOUT
+        self._layout = saved.get("layout") if saved.get("layout") in layout_keys else cfg["layout"]
         self._saved_flags = {
             "regex": bool(saved.get("regex", False)),
             "case": bool(saved.get("case", False)),
             "recursive": bool(saved.get("recursive", True)),
-            "match_filename": bool(saved.get("match_filename", base.get("match_filename", False))),
+            "match_filename": cfg["filename_option"]
+            and bool(saved.get("match_filename", base.get("match_filename", False))),
         }
         self._encoding = encoding or "Auto"
         self._auto_search = auto_search
@@ -353,7 +383,7 @@ class RgSearchTui(App):
         self._level = 0
         self._refine: list[str] = []
         self._context_i = 1
-        self._sort_i = 0
+        self._sort_i = self._default_sort = cfg["sort"]
         self._line_cache: tuple[Path | None, dict[int, str]] = (None, {})
         self._stop = threading.Event()
         self._engine = _detect_engine_info()
@@ -371,7 +401,7 @@ class RgSearchTui(App):
             # 左邊只放設定；設定好之後收起來（F4 / Ctrl+B），每次搜尋後也會自動收起。
             with VerticalScroll(id="sidebar"):
                 yield Label("情境")
-                yield Select([(name, name) for name in PRESETS], value=self._preset, allow_blank=False, id="preset")
+                yield Select([(name, name) for name in self._presets], value=self._preset, allow_blank=False, id="preset")
                 yield Label("資料夾（多個用 ; 分隔）")
                 yield Input(self._folder, id="folders")
                 yield Label("包含檔案")
@@ -381,7 +411,9 @@ class RgSearchTui(App):
                 yield Checkbox("Regex  (F2)", self._saved_flags["regex"], id="regex")
                 yield Checkbox("區分大小寫  (F3)", self._saved_flags["case"], id="case")
                 yield Checkbox("包含子資料夾", self._saved_flags["recursive"], id="recursive")
-                yield Checkbox("也比對檔名", self._saved_flags["match_filename"], id="match_filename")
+                match_name = Checkbox("也比對檔名", self._saved_flags["match_filename"], id="match_filename")
+                match_name.display = MODES[self._mode]["filename_option"]  # log 用不到，不顯示
+                yield match_name
                 yield Static(f"引擎：{self._engine_label()}\n編碼：{self._encoding}\n按 F4 收起設定、? 看所有快捷鍵", id="engine")
             with Vertical(id="main"):
                 # 搜尋框固定在右上最上面；旁邊一行摘要，設定收起來也知道搜哪裡。
@@ -412,6 +444,7 @@ class RgSearchTui(App):
             query.history = json.loads(HISTORY_FILE.read_text(encoding="utf-8"))[:20]
         except Exception:  # noqa: BLE001
             pass
+        self.screen.add_class(f"mode-{self._mode}")
         # 已經設定過就直接收起左邊設定，畫面只剩搜尋與結果。
         self.query_one("#sidebar").display = not self._has_saved
         query.focus()
@@ -589,7 +622,8 @@ class RgSearchTui(App):
 
     # ---------------------------------------------------------------- 情境與設定
     def _logs_mode(self) -> bool:
-        return bool(PRESETS.get(self._preset, {}).get("logs", self._preset == "自訂"))
+        # 「自訂」在 code 模式不顯示層級篩選，其他模式照 log 處理。
+        return bool(PRESETS.get(self._preset, {}).get("logs", self._mode != "code"))
 
     @on(Select.Changed, "#preset")
     def _preset_changed(self, event: Select.Changed) -> None:
@@ -646,7 +680,7 @@ class RgSearchTui(App):
             "layout": self._layout,
         }
         try:
-            path = _settings_file()
+            path = _settings_file(self._mode)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
         except Exception:  # noqa: BLE001
@@ -670,7 +704,7 @@ class RgSearchTui(App):
         if self._context_i != 1:
             t.append("前後文 ", style="#5c6578")
             t.append(f"±{CONTEXTS[self._context_i]}   ", style="bold #c0caf5")
-        if self._sort_i != 0:
+        if self._sort_i != self._default_sort:
             t.append("排序 ", style="#5c6578")
             t.append(SORTS[self._sort_i] + "   ", style="bold #c0caf5")
         name = next(n for n, key in LAYOUTS if key == self._layout)
