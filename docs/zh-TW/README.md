@@ -11,6 +11,7 @@ English README: [../../README.md](../../README.md)
 - 支援多資料夾搜尋
 - 支援 include / exclude pattern
 - 支援大小寫敏感與 regex
+- 可勾選「也比對檔名」：檔名含關鍵字的檔案，即使內容沒命中也列出
 - 支援搜尋中即時串流顯示結果
 - 支援命中內容預覽與簡單語法高亮
 - 主畫面採用接近 VS Code 的左右工作區配置
@@ -45,9 +46,15 @@ python -m rg_search_gui
 | `rg-log` | 查 log | 綠 | `*.log`、ERROR/WARN 層級篩選、依修改時間排序、標準版型 |
 | `rg-code` | 查 Java／SQL | 青藍 | 查 SQL（`*.sql;*.xml`）、也比對檔名、預覽在上 |
 
+畫面：搜尋框在右上最上面，左邊只放設定（`F4` 收合）；`F6` 切換五種版型（預覽在上、標準、左右、專注預覽、清單為主）；滑鼠點檔名可直接開檔。一次搜尋最多收 20 萬筆命中，超過會停下並提示縮小條件。
+
 兩個指令各自記住自己的設定（`~/.rg_search_tui/settings-log.json`、`settings-code.json`）。Windows 可直接執行 `run_rg_log.bat`、`run_rg_code.bat`。原本的 `rg-search-tui` 保留，包含全部情境。
 
 ![rg-log](../assets/tui-rg-log.png)
+
+### 效能
+
+在 4 核心機器、用 `rg` 引擎，對 1,000～50,000 支模擬程式（java、jsp、mapper xml、sql，一成 java 為 cp950）實測：少見關鍵字 1,000 支 0.01 秒、50,000 支 0.23 秒；中文關鍵字 0.02／0.37 秒；「也比對檔名」在 50,000 支多 0.44 秒。沒有 `rg` 時的 Python 備援，50,000 支約 4 秒。可用 `tools/stress_gen.py`、`tools/stress_bench.py` 重現。
 ![rg-code](../assets/tui-rg-code.png)
 
 不想開視窗、或要在遠端主機上查 log，可以用終端機版。搜尋核心跟 GUI 共用，版面是左邊搜尋條件、右上檔案清單、右下命中預覽，全程鍵盤操作，適合幾十萬到幾百萬行的 log。

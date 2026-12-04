@@ -47,6 +47,7 @@ It is built for the common cases where opening a GUI is faster than rebuilding t
 - Search across multiple folders
 - Include / exclude file patterns
 - Case-sensitive and regex search
+- Optional "Also match file names" so files whose name contains the keyword are listed even when their content has no hit
 - Stream results while searching
 - Preview hits with lightweight syntax highlighting
 - VS Code-inspired split layout with a dedicated left search sidebar
@@ -76,33 +77,51 @@ The launcher tries `py` first, then `python` from `PATH`.
 
 ## Terminal UI (TUI)
 
-Prefer staying in the terminal? `rg-search-tui` uses the same search engine with a keyboard-driven layout built on [Textual](https://textual.textualize.io/): search options on the left, matched files top-right, hit preview bottom-right.
-It is tuned for large log folders (hundreds of thousands to millions of lines).
+Prefer staying in the terminal? The TUI uses the same search engine with a keyboard-driven layout built on [Textual](https://textual.textualize.io/). It comes as two commands that share one codebase and differ only in presets, defaults and bar colour:
 
-![TUI preview](docs/assets/tui-preview.png)
+| Command | For | Bars | Defaults |
+|---|---|---|---|
+| `rg-log` | log folders | green | `*.log`, ERROR/WARN level filter, newest files first |
+| `rg-code` | Java / SQL source | cyan | SQL preset (`*.sql;*.xml`), also match file names, preview-on-top layout |
+| `rg-search-tui` | everything | default | all presets |
+
+Layout: the search box is at the top of the right pane with a one-line scope summary; the left pane only holds settings (preset, folders, include / exclude, toggles) and folds with `F4` (it also folds after each search and remembers its state). `F6` cycles five layouts: preview on top (default for `rg-code`), standard, side by side, focus on preview, list only. Click a file name in the list to open it (VS Code at the first hit, otherwise the default app).
+
+The TUI tops out at 200,000 hits per search and shows a warning when it stops; narrow the folder, file type or keyword.
+
+![rg-code](docs/assets/tui-rg-code.png)
+![rg-log](docs/assets/tui-rg-log.png)
 
 ```bash
 pip install -e .[tui]
-rg-search-tui D:\logs -q timeout -g "*.log"
-# or: python -m rg_search_gui.tui_main D:\logs -q timeout
-# or on Windows: run_rg_search_tui.bat D:\logs -q timeout
+rg-log D:\logs -q timeout
+rg-code D:\src -q POLICY_MAIN -p sql
+# or on Windows: run_rg_log.bat / run_rg_code.bat / run_rg_search_tui.bat
 ```
 
 | Key | Action |
 |---|---|
 | `Enter` (search box) | Search · `↑` / `↓` recalls the last 20 searches |
 | `n` / `N` | Next / previous hit, continuing across files |
+| `o` / `y` | Open in VS Code at the line / copy hit with context |
+| `/` | Back to the search box |
+| `F4` | Show / hide the settings pane |
+| `F6` | Cycle layouts |
 | `]` / `[` | Next / previous file |
-| `1` / `2` / `0` | Only ERROR / ERROR+WARN / all levels |
+| `1` / `2` / `0` | Only ERROR / ERROR+WARN / all levels (log preset only) |
 | `f` | Refine within results: space-separated words, `-word` excludes |
 | `+` / `-` | Context lines: 0, 2, 5, 10, 20 |
 | `Enter` (file list) | Full view: the source file centered on the hit (Esc to return) |
 | `s` | Sort files by hits, name, or modified time |
-| `o` / `y` / `e` | Open in VS Code at the line / copy hit with context / export filtered hits to `.log` |
+| `e` | Export filtered hits to `.log` |
 | `Esc` | Stop the search |
 | `Ctrl+B` / `?` | Toggle sidebar / show all keys |
 
-Without `rg` the TUI falls back to the Python search (slow on large logs). With `-e Auto` (default), Big5 / cp950 files are detected for preview, and Chinese queries are also searched as Big5.
+Without `rg` the TUI falls back to the Python search (about 4 s for 50,000 files). With `-e Auto` (default), Big5 / cp950 files are detected for preview, and Chinese queries are also searched as Big5.
+
+### Performance
+
+Measured with `rg` on a 4-core machine, simulated source trees of 1,000 to 50,000 files (java, jsp, mapper xml, sql, a tenth of the java files in cp950): a rare keyword takes 0.01 s at 1,000 files and 0.23 s at 50,000; a Chinese keyword 0.02 s and 0.37 s; matching file names adds 0.44 s at 50,000 files. `tools/stress_gen.py` and `tools/stress_bench.py` reproduce the numbers.
 
 ## Good Fit
 
@@ -141,12 +160,18 @@ Without `rg` the TUI falls back to the Python search (slow on large logs). With 
 │  ├─ tui.py
 │  ├─ tui_main.py
 │  └─ ui.py
+├─ tools/
+│  ├─ stress_gen.py
+│  └─ stress_bench.py
 ├─ docs/
 │  ├─ assets/
 │  │  ├─ search-result.png
 │  │  ├─ search-settings-dialog.png
 │  │  ├─ settings-menu.png
-│  │  └─ tui-preview.png
+│  │  ├─ tui-preview.png
+│  │  ├─ tui-rg-code.png
+│  │  ├─ tui-rg-log.png
+│  │  └─ tui-simplified.png
 │  ├─ maintainers/
 │  │  ├─ github-topics.md
 │  │  └─ release-template.md
@@ -161,7 +186,9 @@ Without `rg` the TUI falls back to the Python search (slow on large logs). With 
 ├─ LICENSE
 ├─ pyproject.toml
 ├─ run_rg_search_gui.bat
-└─ run_rg_search_tui.bat
+├─ run_rg_search_tui.bat
+├─ run_rg_log.bat
+└─ run_rg_code.bat
 ```
 
 ## Module Guide
@@ -170,7 +197,9 @@ Without `rg` the TUI falls back to the Python search (slow on large logs). With 
 - `rg_search_gui/__main__.py`: module entry point for `python -m rg_search_gui`
 - `rg_search_gui/main.py`: lightweight app launcher that calls the Tkinter UI entry
 - `run_rg_search_tui.bat`: Windows launcher for the terminal UI (installs `textual` on first run if missing)
-- `rg_search_gui/tui_main.py`: command-line entry for `rg-search-tui` (folders, `-q`, `-g`, `-x`, `-e`)
+- `run_rg_log.bat` / `run_rg_code.bat`: Windows launchers for `rg-log` / `rg-code`
+- `rg_search_gui/tui_main.py`: command-line entries for `rg-search-tui`, `rg-log` and `rg-code` (folders, `-q`, `-g`, `-x`, `-p`, `-e`)
+- `tools/stress_gen.py`, `tools/stress_bench.py`: generate a simulated source tree of N files and time one search
 - `rg_search_gui/tui.py`: Textual terminal UI reusing `search_service.py`
 - `rg_search_gui/ui.py`: Tkinter UI, search workflow coordination, preview rendering, and user actions
 - `rg_search_gui/models.py`: shared data models for search options, hits, results, context lines, and engine info
@@ -186,7 +215,7 @@ Without `rg` the TUI falls back to the Python search (slow on large logs). With 
 2. The UI loads persisted settings and detects whether `rg`, `grep`, or no engine is available.
 3. The user selects folders and enters the search text from the left `搜尋` tab, then switches to the left `設定` tab if regex, encoding, preview theme, or file size limits need adjustment.
 4. The UI builds a `SearchOptions` payload and starts the search in a background thread so the window stays responsive.
-5. `search_service.py` runs `rg --json` when available, or falls back to `grep` / Python helpers, then streams grouped matches back to the UI.
+5. `search_service.py` runs `rg` (plain-text output with `--null --stats`) when available, or falls back to `grep` / Python helpers, then streams grouped matches back to the UI. It stops at 200,000 hits (`SearchOptions.max_hits`) and reports a warning. When "Also match file names" is on, it adds name-only matches using `rg --files`.
 6. The UI refreshes the upper-right file list, lower-right preview panel, filters, and summary fields while the search is running and after it completes.
 
 ## Packaging Notes
