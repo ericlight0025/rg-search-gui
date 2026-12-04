@@ -243,7 +243,10 @@ def _search_with_rg_stream(
 
     for result in grouped_results.values():
         result.hits.sort(key=lambda hit: hit.line_number)
-    return _sorted_results(grouped_results.values(), sort_mode)
+    results = list(grouped_results.values())
+    if options.match_filename and not (stop_event is not None and stop_event.is_set()):
+        _add_filename_matches(results, options, stop_event)
+    return _sorted_results(results, sort_mode)
 
 
 def _search_with_python_fallback_stream(
@@ -285,7 +288,37 @@ def _search_with_python_fallback_stream(
             emit_result(_sorted_results(grouped_results, sort_mode), match_count, file_path.name)
             last_emit = now
 
+    if options.match_filename and not (stop_event is not None and stop_event.is_set()):
+        _add_filename_matches(grouped_results, options, stop_event)
     return _sorted_results(grouped_results, sort_mode)
+
+
+def _add_filename_matches(results: list[SearchFileResult], options: SearchOptions, stop_event=None) -> None:
+    """把檔名符合關鍵字的檔案補進結果；內容已命中的只標記 name_match。
+
+    沿用 Include／Exclude／大小限制／遞迴設定，與內容搜尋的檔案範圍一致。
+    """
+    matcher = _build_matcher(options)
+    by_path = {str(result.full_path.resolve()): result for result in results}
+    for root_folder, file_path in _iter_candidate_files(options):
+        if stop_event is not None and stop_event.is_set():
+            break
+        if not matcher(file_path.name):
+            continue
+        key = str(file_path.resolve())
+        existing = by_path.get(key)
+        if existing is not None:
+            existing.name_match = True
+            continue
+        result = SearchFileResult(
+            source_folder=root_folder,
+            relative_path=file_path.relative_to(root_folder).as_posix(),
+            full_path=file_path.resolve(),
+            hits=[],
+            name_match=True,
+        )
+        by_path[key] = result
+        results.append(result)
 
 
 def _search_with_grep_fallback_stream(

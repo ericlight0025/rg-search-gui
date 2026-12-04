@@ -413,6 +413,7 @@ class RgSearchApp(tk.Tk):
         self.recursive_var = tk.BooleanVar(value=True)
         self.case_sensitive_var = tk.BooleanVar(value=False)
         self.regex_var = tk.BooleanVar(value=False)
+        self.match_filename_var = tk.BooleanVar(value=False)
         self.encoding_var = tk.StringVar(value="Auto")
         self.max_file_size_var = tk.StringVar(value="10")
         self.display_lines_var = tk.StringVar(value="7")
@@ -636,6 +637,7 @@ class RgSearchApp(tk.Tk):
         self.recursive_var.set(settings.get("recursive", self.recursive_var.get()))
         self.case_sensitive_var.set(settings.get("case_sensitive", self.case_sensitive_var.get()))
         self.regex_var.set(settings.get("use_regex", self.regex_var.get()))
+        self.match_filename_var.set(settings.get("match_filename", self.match_filename_var.get()))
         self.encoding_var.set(settings.get("encoding", self.encoding_var.get()))
         self.max_file_size_var.set(str(settings.get("max_file_size_mb", self.max_file_size_var.get())))
         self.display_lines_var.set(str(settings.get("display_lines", self.display_lines_var.get())))
@@ -655,6 +657,7 @@ class RgSearchApp(tk.Tk):
             "recursive": self.recursive_var.get(),
             "case_sensitive": self.case_sensitive_var.get(),
             "use_regex": self.regex_var.get(),
+            "match_filename": self.match_filename_var.get(),
             "encoding": self.encoding_var.get(),
             "max_file_size_mb": self.max_file_size_var.get(),
             "display_lines": self.display_lines_var.get(),
@@ -923,7 +926,13 @@ class RgSearchApp(tk.Tk):
         ttk.Checkbutton(behavior_card, text="使用正規表示式", variable=self.regex_var).grid(
             row=1,
             column=0,
-            columnspan=2,
+            sticky="w",
+            pady=(0, 6),
+            padx=(0, 12),
+        )
+        ttk.Checkbutton(behavior_card, text="也比對檔名", variable=self.match_filename_var).grid(
+            row=1,
+            column=1,
             sticky="w",
             pady=(0, 6),
         )
@@ -1380,6 +1389,7 @@ class RgSearchApp(tk.Tk):
             use_regex=self.regex_var.get(),
             encoding=self.encoding_var.get().strip() or "Auto",
             max_file_size_mb=max_file_size_mb,
+            match_filename=self.match_filename_var.get(),
         )
 
     def _search_worker(self, options: SearchOptions, engine: str, sort_mode: str) -> None:
@@ -1525,7 +1535,7 @@ class RgSearchApp(tk.Tk):
                 "",
                 "end",
                 iid=str(result.full_path),
-                values=(_display_file_name(result, multiple_roots), len(result.hits)),
+                values=(_display_file_name(result, multiple_roots), len(result.hits) if result.hits else "檔名"),
             )
 
         self.file_count_var.set(f"檔案：{len(visible_results)}/{len(self._all_results)}")

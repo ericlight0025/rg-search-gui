@@ -11,7 +11,13 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from rg_search_gui.models import SearchOptions
-from rg_search_gui.search_helpers import _dedupe_folders, _matches_exclude, _matches_include
+from rg_search_gui.search_helpers import (
+    _build_context_lines,
+    _dedupe_folders,
+    _filter_file_results,
+    _matches_exclude,
+    _matches_include,
+)
 from rg_search_gui.search_service import (
     _search_with_python_fallback_stream,
     _search_with_rg_stream,
@@ -129,6 +135,57 @@ class FallbackAndGlobTests(unittest.TestCase):
             (root / "a.txt").write_text("hello\n", encoding="utf-8")
             results = _search_with_python_fallback_stream(_options(root, "hello", max_file_size_mb=0))
         self.assertEqual(len(results), 1)
+
+
+class FilenameMatchTests(unittest.TestCase):
+    """勾選「也比對檔名」時，檔名含關鍵字但內容沒有的檔案也要列出。"""
+
+    def _make_tree(self, root: Path) -> None:
+        (root / "POLICY_MAIN.sql").write_text("select 1 from dual\n", encoding="utf-8")
+        (root / "other.sql").write_text("select * from policy_main\n", encoding="utf-8")
+        (root / "policy_note.txt").write_text("nothing\n", encoding="utf-8")
+        (root / "unrelated.sql").write_text("select 2\n", encoding="utf-8")
+
+    def _check(self, results) -> None:
+        by_name = {result.full_path.name: result for result in results}
+        self.assertEqual(set(by_name), {"POLICY_MAIN.sql", "other.sql"})
+        self.assertTrue(by_name["POLICY_MAIN.sql"].name_match)
+        self.assertEqual(by_name["POLICY_MAIN.sql"].hits, [])
+        self.assertFalse(by_name["other.sql"].name_match)
+        self.assertEqual(len(by_name["other.sql"].hits), 1)
+
+    def test_python_fallback_adds_filename_only_matches(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            self._make_tree(root)
+            options = _options(root, "policy_main", include_patterns=["*.sql"], match_filename=True)
+            self._check(_search_with_python_fallback_stream(options))
+
+    def test_off_by_default(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            self._make_tree(root)
+            results = _search_with_python_fallback_stream(_options(root, "policy_main", include_patterns=["*.sql"]))
+        self.assertEqual([result.full_path.name for result in results], ["other.sql"])
+
+    @unittest.skipUnless(shutil.which("rg"), "rg not installed")
+    def test_rg_adds_filename_only_matches(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            self._make_tree(root)
+            options = _options(root, "policy_main", include_patterns=["*.sql"], match_filename=True)
+            self._check(_search_with_rg_stream(shutil.which("rg"), options))
+
+    def test_filename_only_result_passes_min_hits_and_previews_file_head(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            self._make_tree(root)
+            options = _options(root, "policy_main", include_patterns=["*.sql"], match_filename=True)
+            results = _search_with_python_fallback_stream(options)
+            visible = _filter_file_results(results, "", "All", "All", 3, "Matches desc")
+            self.assertEqual([result.full_path.name for result in visible], ["POLICY_MAIN.sql"])
+            context = _build_context_lines(visible[0], 7)
+        self.assertEqual([line.content for line in context], ["select 1 from dual"])
 
 
 class SettingsTests(unittest.TestCase):

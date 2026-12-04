@@ -17,6 +17,8 @@ class SearchOptions:
     use_regex: bool
     encoding: str
     max_file_size_mb: int
+    # 勾選後，檔名含關鍵字的檔案即使內容沒命中也列出。
+    match_filename: bool = False
 
 
 @dataclass
@@ -31,6 +33,7 @@ class SearchFileResult:
     relative_path: str
     full_path: Path
     hits: list[SearchHit] = field(default_factory=list)
+    name_match: bool = False
 
 
 @dataclass

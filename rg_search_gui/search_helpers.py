@@ -124,7 +124,8 @@ def _filter_file_results(
         suffix = result.full_path.suffix or "<none>"
         if extension_filter not in {"", "All"} and suffix != extension_filter:
             continue
-        if len(result.hits) < max(1, min_hits):
+        # 只有檔名命中（內容 0 筆）的檔案不受「最少命中」限制。
+        if len(result.hits) < max(1, min_hits) and not (result.name_match and not result.hits):
             continue
         filtered_results.append(result)
     return _sorted_results(filtered_results, sort_mode)
@@ -155,6 +156,12 @@ def _build_context_lines_from_lines(lines: list[str], hits: list[SearchHit], dis
     lines_before = total_lines // 2
     lines_after = total_lines - lines_before - 1
     hit_lines = {int(hit.line_number) for hit in hits}
+    if not hit_lines:
+        # 只有檔名命中時沒有命中行，改顯示檔案開頭。
+        return [
+            ContextLine(line_number=index + 1, content=line.rstrip("\r\n"))
+            for index, line in enumerate(lines[:total_lines])
+        ]
 
     context_line_numbers: set[int] = set()
     for hit_line in hit_lines:
@@ -253,6 +260,7 @@ def _clone_results(results: Iterable[SearchFileResult]) -> list[SearchFileResult
                 relative_path=result.relative_path,
                 full_path=result.full_path,
                 hits=list(result.hits),
+                name_match=result.name_match,
             )
         )
     return cloned
