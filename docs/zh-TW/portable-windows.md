@@ -28,13 +28,13 @@ rg-code.bat D:\src\a D:\src\b -q user_id -p code
 rg-log.bat D:\logs -q timeout
 ```
 
-參數：資料夾（可多個）、`-q` 關鍵字、`-g` 包含檔案、`-x` 排除檔案、`-p` 情境（`code`／`sql`／`java`／`log`）、`-e` 編碼（預設自動偵測 UTF-8／Big5）。不給參數就直接開啟，在畫面上輸入。
+參數：資料夾（可多個）、`-q` 關鍵字、`-n` 只查檔名（不讀內容）、`-g` 包含檔案、`-x` 排除檔案、`-p` 情境（`code`／`sql`／`java`／`log`）、`-e` 編碼（預設自動偵測 UTF-8／Big5）。不給參數就直接開啟，在畫面上輸入。
 
 操作與快捷鍵見 [使用說明](usage-guide.md) 與 [README](README.md#方式-4終端機版tui)。常用：`Enter` 搜尋、`n`／`N` 下一筆／上一筆、`F4` 收合設定、`F6` 換版型、點檔名開檔。
 
 ## 查 Code 情境
 
-預設搜 `*.js;*.jsp;*.java;*.xml;*.sql`，同時比對檔名；可勾「整字比對」（搜 `USER_ID` 不會命中 `USER_ID_OLD`）。命中 mapper `.xml` 時，預覽會顯示整個 `<select id=…>` 區塊，標題顯示 `namespace.id`。
+預設搜 `*.js;*.jsp;*.java;*.xml;*.sql`，同時比對檔名；可勾「整字比對」（搜 `USER_ID` 不會命中 `USER_ID_OLD`）。只想找檔案（例如 `PolicyMapper.xml`）就勾「只查檔名（不查內容）」或加 `-n`：例如 `rg-code.bat D:\src -q policymapper -n`。命中 mapper `.xml` 時，預覽會顯示整個 `<select id=…>` 區塊，標題顯示 `namespace.id`。
 
 ## 常見問題
 

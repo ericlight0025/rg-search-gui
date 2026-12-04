@@ -117,6 +117,33 @@ def _open_text(path: Path, encoding: str):
     return path.open("r", encoding=_detect_file_encoding(path, encoding), errors="replace")
 
 
+# 預覽一行最多讀這麼多字；沒有換行的大檔（二進位、壓縮過的 JS、dump）不會整個讀進記憶體。
+# 「只查檔名」會列出 rg 內容搜尋本來會跳過的二進位檔，選到也不能卡住畫面。
+MAX_PREVIEW_LINE_CHARS = 10_000
+MAX_PREVIEW_SKIP_CHARS = 2_000_000
+
+
+def _iter_preview_lines(fh):
+    """像 iter(fh)，但過長的行只保留前段；一行長到超過上限就停止往下讀。"""
+    while True:
+        line = fh.readline(MAX_PREVIEW_LINE_CHARS)
+        if not line:
+            return
+        if len(line) < MAX_PREVIEW_LINE_CHARS or line.endswith("\n"):
+            yield line
+            continue
+        skipped = 0
+        while True:
+            rest = fh.readline(MAX_PREVIEW_LINE_CHARS)
+            skipped += len(rest)
+            if not rest or rest.endswith("\n"):
+                break
+            if skipped > MAX_PREVIEW_SKIP_CHARS:
+                yield line + " …（這行太長，已截斷；後面不再讀取）"
+                return
+        yield line + " …（這行太長，已截斷）"
+
+
 def _level_of(content: str) -> str | None:
     m = LEVEL_RE.search(content[:80])
     return m.group(1) if m else None
@@ -210,7 +237,7 @@ class FullView(ModalScreen):
         start = max(1, self._line - FULL_VIEW_RADIUS)
         end = self._line + FULL_VIEW_RADIUS
         with _open_text(self._path, self._encoding) as fh:
-            for n, raw in enumerate(fh, 1):
+            for n, raw in enumerate(_iter_preview_lines(fh), 1):
                 if n >= start:
                     self._lines.append((n, raw.rstrip("\r\n")))
                 if n >= end:
@@ -347,6 +374,7 @@ class RgSearchTui(App):
         auto_search: bool = False,
         preset: str | None = None,
         mode: str = "all",
+        filename_only: bool | None = None,
     ) -> None:
         super().__init__()
         self._mode = mode if mode in MODES else "all"
@@ -375,7 +403,12 @@ class RgSearchTui(App):
             "whole_word": bool(saved.get("whole_word", False)),
             "match_filename": cfg["filename_option"]
             and bool(saved.get("match_filename", base.get("match_filename", False))),
+            "filename_only": cfg["filename_option"] and bool(saved.get("filename_only", False)),
         }
+        if filename_only is not None and cfg["filename_option"]:
+            self._saved_flags["filename_only"] = filename_only
+        if self._saved_flags["filename_only"]:
+            self._saved_flags["match_filename"] = False  # 兩者擇一
         self._encoding = encoding or "Auto"
         self._auto_search = auto_search
         self._results: list[SearchFileResult] = []
@@ -417,6 +450,10 @@ class RgSearchTui(App):
                 match_name = Checkbox("也比對檔名", self._saved_flags["match_filename"], id="match_filename")
                 match_name.display = MODES[self._mode]["filename_option"]  # log 用不到，不顯示
                 yield match_name
+                # 只查檔名：不讀檔案內容，只列出檔名符合的檔案（找 mapper、程式檔用）；與「也比對檔名」擇一。
+                name_only = Checkbox("只查檔名（不查內容）", self._saved_flags["filename_only"], id="filename_only")
+                name_only.display = MODES[self._mode]["filename_option"]
+                yield name_only
                 yield Checkbox("整字比對", self._saved_flags["whole_word"], id="whole_word")
                 yield Static(Text(f"引擎：{self._engine_label()}\n編碼：{self._encoding}\n按 F4 收起設定、? 看所有快捷鍵"), id="engine")
             with Vertical(id="main"):
@@ -494,6 +531,7 @@ class RgSearchTui(App):
             encoding=self._encoding,
             max_file_size_mb=0,
             match_filename=self.query_one("#match_filename", Checkbox).value,
+            filename_only=self.query_one("#filename_only", Checkbox).value,
             whole_word=self.query_one("#whole_word", Checkbox).value,
         )
         self._save_tui_settings()
@@ -533,10 +571,11 @@ class RgSearchTui(App):
         elapsed = time.monotonic() - self._started
         done = "已停止" if self._stop.is_set() else "完成"
         self._searching = False
-        self.call_from_thread(
-            self._set_results, results,
-            f"{done}：{len(results)} 個檔案、{total:,} 筆命中、{size / 1048576:,.1f} MB、{elapsed:.2f} 秒", True,
-        )
+        if options.filename_only:
+            summary = f"{done}：{len(results)} 個檔名符合（只查檔名）、{size / 1048576:,.1f} MB、{elapsed:.2f} 秒"
+        else:
+            summary = f"{done}：{len(results)} 個檔案、{total:,} 筆命中、{size / 1048576:,.1f} MB、{elapsed:.2f} 秒"
+        self.call_from_thread(self._set_results, results, summary, True)
 
     # ---------------------------------------------------------------- 篩選與清單
     def _keep(self, content: str) -> bool:
@@ -644,23 +683,36 @@ class RgSearchTui(App):
         if "include" in values:
             self.query_one("#include", Input).value = values["include"]
             self.query_one("#exclude", Input).value = values["exclude"]
-            self.query_one("#match_filename", Checkbox).value = values["match_filename"]
+            # 已勾「只查檔名」時不改動，免得換情境把它取消掉。
+            if not self.query_one("#filename_only", Checkbox).value:
+                self.query_one("#match_filename", Checkbox).value = values["match_filename"]
         if not self._logs_mode():
             self._level = 0
         self._update_scope()
         self._update_filterbar()
 
     @on(Input.Changed, "#folders, #include, #exclude")
-    @on(Checkbox.Changed, "#regex, #case, #recursive, #match_filename, #whole_word")
+    @on(Checkbox.Changed, "#regex, #case, #recursive, #match_filename, #filename_only, #whole_word")
     def _settings_changed(self) -> None:
         self._update_scope()
+
+    @on(Checkbox.Changed, "#match_filename, #filename_only")
+    def _filename_options_exclusive(self, event: Checkbox.Changed) -> None:
+        """「也比對檔名」與「只查檔名」擇一：勾一個就取消另一個。"""
+        if not event.value:
+            return
+        other = "#filename_only" if event.checkbox.id == "match_filename" else "#match_filename"
+        box = self.query_one(other, Checkbox)
+        if box.value:
+            box.value = False
 
     def _update_scope(self) -> None:
         """進階設定收起來時，用一行摘要讓人知道目前搜哪裡。"""
         try:
             folders = self.query_one("#folders", Input).value
             include = self.query_one("#include", Input).value
-            flags = [name for wid, name in (("regex", "Regex"), ("case", "大小寫"), ("match_filename", "含檔名"), ("whole_word", "整字"))
+            flags = [name for wid, name in (("regex", "Regex"), ("case", "大小寫"), ("match_filename", "含檔名"),
+                                                          ("filename_only", "只查檔名"), ("whole_word", "整字"))
                      if self.query_one(f"#{wid}", Checkbox).value]
             if not self.query_one("#recursive", Checkbox).value:
                 flags.append("不含子資料夾")
@@ -686,6 +738,7 @@ class RgSearchTui(App):
             "case": self.query_one("#case", Checkbox).value,
             "recursive": self.query_one("#recursive", Checkbox).value,
             "match_filename": self.query_one("#match_filename", Checkbox).value,
+            "filename_only": self.query_one("#filename_only", Checkbox).value,
             "whole_word": self.query_one("#whole_word", Checkbox).value,
             "layout": self._layout,
         }
@@ -838,7 +891,7 @@ class RgSearchTui(App):
         if missing:
             last = max(missing)
             with _open_text(path, self._encoding) as fh:
-                for n, line in enumerate(fh, 1):
+                for n, line in enumerate(_iter_preview_lines(fh), 1):
                     if n in missing:
                         cache[n] = line.rstrip("\r\n")
                     if n >= last:

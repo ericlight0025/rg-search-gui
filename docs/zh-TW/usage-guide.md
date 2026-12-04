@@ -132,6 +132,7 @@ rg-search-gui
 - `Case-sensitive`：是否區分大小寫
 - `Regular Expression`：是否把搜尋文字視為 regex
 - `也比對檔名`：檔名符合也列出，即使內容沒有命中
+- `只查檔名（不查內容）`（終端機版）：不讀內容，只列出檔名符合的檔案；與「也比對檔名」擇一
 - `File Encoding`：使用 `Auto` 或指定編碼，例如 `utf-8`、`cp950`
 - `Max file size (MB)`：略過過大的檔案
 - `Display lines`：控制預覽時顯示的上下文行數

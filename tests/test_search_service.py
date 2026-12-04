@@ -253,6 +253,72 @@ class FilenameMatchTests(unittest.TestCase):
         self.assertEqual([line.content for line in context], ["select 1 from dual"])
 
 
+class FilenameOnlyTests(unittest.TestCase):
+    """勾選「只查檔名」時不讀檔案內容，只列出檔名符合的檔案。"""
+
+    def _make_tree(self, root: Path) -> None:
+        (root / "src").mkdir()
+        (root / "src" / "PolicyMapper.xml").write_text("<mapper/>\n", encoding="utf-8")
+        (root / "src" / "policy_service.java").write_text("class A {}\n", encoding="utf-8")
+        (root / "src" / "Other.java").write_text("// PolicyMapper 在內容裡\n", encoding="utf-8")
+        (root / "target").mkdir()
+        (root / "target" / "PolicyMapper.xml").write_text("", encoding="utf-8")
+
+    def _names(self, search, root: Path, **overrides) -> list[str]:
+        text = overrides.pop("text", "policy")
+        values = dict(include_patterns=["*.xml", "*.java"], exclude_patterns=["target"], filename_only=True)
+        values.update(overrides)
+        results = search(_options(root, text, **values))
+        for result in results:
+            self.assertEqual(result.hits, [])
+            self.assertTrue(result.name_match)
+        return sorted(result.relative_path for result in results)
+
+    def _engines(self):
+        yield _search_with_python_fallback_stream
+        if shutil.which("rg"):
+            yield lambda options: _search_with_rg_stream(shutil.which("rg"), options)
+
+    def test_lists_only_matching_names_and_never_reads_content(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            self._make_tree(root)
+            for search in self._engines():
+                with self.subTest(search=search):
+                    self.assertEqual(self._names(search, root), ["src/PolicyMapper.xml", "src/policy_service.java"])
+
+    def test_case_whole_word_and_regex_options_apply_to_names(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            self._make_tree(root)
+            for search in self._engines():
+                with self.subTest(search=search):
+                    self.assertEqual(self._names(search, root, case_sensitive=True), ["src/policy_service.java"])
+                    self.assertEqual(self._names(search, root, text="mapper", whole_word=True), [])
+                    self.assertEqual(
+                        self._names(search, root, text=r"^Policy\w*\.xml$", use_regex=True), ["src/PolicyMapper.xml"]
+                    )
+
+    def test_python_fallback_rejects_backtracking_regex(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            self._make_tree(root)
+            with self.assertRaises(RuntimeError):
+                self._names(_search_with_python_fallback_stream, root, text="(a+)+$", use_regex=True)
+
+    @unittest.skipUnless(shutil.which("rg"), "需要 rg")
+    def test_rg_matches_names_with_linear_engine(self) -> None:
+        # Python re 在這個 regex + 檔名上會回溯爆炸；rg 不會。
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            (root / ("a" * 40 + "!.txt")).write_text("", encoding="utf-8")
+            names = self._names(
+                lambda o: _search_with_rg_stream(shutil.which("rg"), o), root, text="^(a+)+$", use_regex=True,
+                include_patterns=["*"], exclude_patterns=[],
+            )
+        self.assertEqual(names, [])
+
+
 class MaxHitsTests(unittest.TestCase):
     """命中太多時要停下來並提示，不能把記憶體吃光。"""
 

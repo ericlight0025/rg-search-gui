@@ -322,6 +322,42 @@ class TuiTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(app2.query_one("#sidebar").display)
             self.assertIn("*.sql;*.xml", str(app2.query_one("#scope").render()))
 
+    @unittest.skipUnless(HAS_RG, "需要 rg")
+    async def test_filename_only_lists_names_and_is_exclusive_with_match_filename(self) -> None:
+        (self.logs / "OrderService.sql").write_text("select 1 from dual\n", encoding="utf-8")
+        app = RgSearchTui(str(self.logs), "orderservice", mode="code")
+        async with app.run_test(size=(160, 40)) as pilot:
+            match_name = app.query_one("#match_filename", Checkbox)
+            name_only = app.query_one("#filename_only", Checkbox)
+            self.assertTrue(match_name.value)
+            name_only.value = True
+            await pilot.pause()
+            self.assertFalse(match_name.value)
+            app.query_one("#preset").value = "查 SQL"  # 換情境不可把「只查檔名」取消
+            await pilot.pause()
+            self.assertTrue(name_only.value)
+            self.assertFalse(match_name.value)
+            app.query_one("#include", Input).value = "*.sql;*.log"
+            await self._search(app, pilot)
+            # a.log、b.log 內容有 OrderService，但只查檔名時不列
+            self.assertEqual([r.relative_path for r, _ in app._view], ["OrderService.sql"])
+            self.assertIn("只查檔名", app._summary)
+            self.assertIn("select 1 from dual", "\n".join(s.text for s in app.query_one("#preview").lines))
+            with patch.object(tui, "find_vscode", return_value="code"), \
+                    patch("rg_search_gui.open_helpers.subprocess.Popen") as popen:
+                await pilot.press("o")
+            self.assertTrue(popen.call_args.args[0][2].endswith("OrderService.sql:1"))
+            match_name.value = True
+            await pilot.pause()
+            self.assertFalse(name_only.value)
+        self.assertTrue(tui._load_tui_settings("code").get("filename_only"))  # 搜尋時記住設定
+
+    async def test_name_only_flag_from_command_line(self) -> None:
+        app = RgSearchTui(str(self.logs), "x", mode="code", filename_only=True)
+        async with app.run_test(size=(160, 40)):
+            self.assertTrue(app.query_one("#filename_only", Checkbox).value)
+            self.assertFalse(app.query_one("#match_filename", Checkbox).value)
+
 
 @unittest.skipUnless(HAS_TEXTUAL, "需要 textual")
 class ModeTest(unittest.IsolatedAsyncioTestCase):
@@ -394,6 +430,22 @@ class EncodingDetectionTest(unittest.TestCase):
             self.assertEqual(_detect_file_encoding(tmp / "u.log", "utf-16"), "utf-16")
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+
+@unittest.skipUnless(HAS_TEXTUAL, "需要 textual")
+class PreviewLineLimitTest(unittest.TestCase):
+    def test_huge_line_without_newline_is_truncated_and_not_read_whole(self) -> None:
+        import io
+
+        normal = io.StringIO("a\n" + "x" * 50_000 + "\nb\n")
+        lines = list(tui._iter_preview_lines(normal))
+        self.assertEqual(lines[0], "a\n")
+        self.assertLess(len(lines[1]), tui.MAX_PREVIEW_LINE_CHARS + 50)
+        self.assertEqual(lines[2], "b\n")
+        huge = io.StringIO("y" * (tui.MAX_PREVIEW_SKIP_CHARS * 2) + "\nnever\n")
+        lines = list(tui._iter_preview_lines(huge))
+        self.assertEqual(len(lines), 1)
+        self.assertLess(huge.tell(), tui.MAX_PREVIEW_SKIP_CHARS * 2)
 
 
 class TuiMainArgsTest(unittest.TestCase):
