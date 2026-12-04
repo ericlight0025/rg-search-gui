@@ -145,10 +145,12 @@ class TuiTestCase(unittest.IsolatedAsyncioTestCase):
             await pilot.pause()
             self.assertEqual(tui.SORTS[app._sort_i], "檔名")
             self.assertEqual([r.relative_path for r, _ in app._view], sorted(r.relative_path for r, _ in app._view))
-            await pilot.press("ctrl+b")
+            # 搜尋後左邊設定自動收起，Ctrl+B 可以打開再收起
             self.assertFalse(app.query_one("#sidebar").display)
             await pilot.press("ctrl+b")
             self.assertTrue(app.query_one("#sidebar").display)
+            await pilot.press("ctrl+b")
+            self.assertFalse(app.query_one("#sidebar").display)
 
     @unittest.skipUnless(HAS_RG, "需要 rg")
     async def test_copy_open_and_export(self) -> None:
@@ -234,31 +236,31 @@ class TuiTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(app.query_one("#regex", Checkbox).value)
             self.assertTrue(app.query_one("#case", Checkbox).value)
 
-    async def test_sql_preset_collapses_advanced_and_remembers_settings(self) -> None:
+    async def test_sql_preset_hides_settings_and_remembers_them(self) -> None:
         (self.logs / "POLICY_MAIN.sql").write_text("select 1 from dual\n", encoding="utf-8")
         (self.logs / "q.xml").write_text("<select>select * from policy_main</select>\n", encoding="utf-8")
         app = self._app("policy_main")
         async with app.run_test(size=(160, 40)) as pilot:
-            # 第一次沒有存檔：進階設定展開
-            self.assertFalse(app.query_one("#advanced").collapsed)
+            # 第一次沒有存檔：左邊設定展開
+            self.assertTrue(app.query_one("#sidebar").display)
             app.query_one("#preset").value = "查 SQL"
             await pilot.pause()
             self.assertEqual(app.query_one("#include", Input).value, "*.sql;*.xml")
             self.assertTrue(app.query_one("#match_filename", Checkbox).value)
             self.assertNotIn("ERROR", str(app.query_one("#filterbar").render()))
             await self._search(app, pilot)
-            self.assertTrue(app.query_one("#advanced").collapsed)
+            self.assertFalse(app.query_one("#sidebar").display)
             names = {r.full_path.name for r, _ in app._view}
             self.assertEqual(names, {"POLICY_MAIN.sql", "q.xml"})
             await pilot.press("f4")
-            self.assertFalse(app.query_one("#advanced").collapsed)
+            self.assertTrue(app.query_one("#sidebar").display)
 
-        # 第二次開：沿用情境與範圍，進階設定一開始就收起來
+        # 第二次開：沿用情境與範圍，左邊設定一開始就收起來
         app2 = RgSearchTui(query="x")
         async with app2.run_test(size=(160, 40)):
             self.assertEqual(app2._preset, "查 SQL")
             self.assertEqual(app2.query_one("#folders", Input).value, str(self.logs))
-            self.assertTrue(app2.query_one("#advanced").collapsed)
+            self.assertFalse(app2.query_one("#sidebar").display)
             self.assertIn("*.sql;*.xml", str(app2.query_one("#scope").render()))
 
 

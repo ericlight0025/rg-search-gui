@@ -42,7 +42,7 @@ python -m rg_search_gui
 
 ![TUI 畫面](../assets/tui-preview.png)
 
-精簡版面：左上選「情境」（查 log、查 SQL、查 Java、自訂），只要打關鍵字。資料夾、包含／排除、勾選項目收在「進階設定」，按 `F4` 開關，每次搜尋後自動收起，下次開啟沿用上次設定（存在 `~/.rg_search_tui/settings.json`）。也可以用 `-p sql` 直接指定情境。ERROR/WARN 層級篩選只在「查 log」顯示。
+精簡版面：搜尋框固定在右上最上面，旁邊一行顯示目前情境與範圍。左邊只放設定：情境（查 log、查 SQL、查 Java、自訂）、資料夾、包含／排除、勾選項目，按 `F4`（或 `Ctrl+B`）收合，每次搜尋後自動收起；下次開啟沿用上次設定（存在 `~/.rg_search_tui/settings.json`），已設定過就直接收起。也可以用 `-p sql` 直接指定情境。ERROR/WARN 層級篩選只在「查 log」顯示。
 
 ![精簡後的 TUI](../assets/tui-simplified.png)
 
@@ -65,7 +65,7 @@ Windows 也可以直接執行 `run_rg_search_tui.bat D:\logs -q timeout`（第�
 | `s` | 檔案排序：命中數、檔名、修改時間 |
 | `o` / `y` / `e` | 用 VS Code 開到那一行 / 複製命中與前後文 / 匯出篩選後結果成 `.log` |
 | `Esc` | 停止搜尋 |
-| `F4` | 打開 / 收起進階設定 |
+| `F4` | 打開 / 收起左邊設定 |
 | `Ctrl+B` / `?` | 收起側欄 / 顯示所有快捷鍵 |
 
 沒有 `rg` 時會改用 Python 搜尋（大量 log 會很慢）。編碼預設 `Auto`，預覽會自動判斷 Big5（cp950），中文關鍵字也會再用 Big5 搜一次。

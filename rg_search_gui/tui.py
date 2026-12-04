@@ -23,7 +23,7 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Checkbox, Collapsible, DataTable, Footer, Header, Input, Label, RichLog, Select, Static
+from textual.widgets import Checkbox, DataTable, Footer, Header, Input, Label, RichLog, Select, Static
 
 from rg_search_gui.engine_detection import _detect_engine_info
 from rg_search_gui.models import SearchFileResult, SearchHit, SearchOptions
@@ -231,10 +231,10 @@ class RgSearchTui(App):
     #sidebar Input:focus { border: tall #7aa2f7; }
     #sidebar Checkbox { background: #161a21; border: none; padding: 0; }
     #engine { color: #5c6578; margin-top: 1; }
-    #preset { margin-top: 0; }
-    #scope { color: #9aa5b8; margin-top: 1; }
-    #advanced { background: #161a21; border: none; padding: 0; margin-top: 1; }
-    #advanced CollapsibleTitle { color: #7aa2f7; }
+    #searchbar { height: 3; background: #161a21; }
+    #query { width: 1fr; border: tall #2a303b; background: #0f1115; }
+    #query:focus { border: tall #7aa2f7; }
+    #scope { width: auto; max-width: 60; height: 3; content-align: left middle; padding: 0 1; color: #9aa5b8; }
     #main { width: 1fr; }
     #filterbar { height: 1; background: #161a21; color: #8b95a7; padding: 0 1; }
     #refine { display: none; border: tall #e0af68; background: #0f1115; height: 3; }
@@ -263,7 +263,7 @@ class RgSearchTui(App):
         Binding("escape", "stop", "停止", show=False),
         Binding("slash", "focus_query", "搜尋框", key_display="/"),
         Binding("ctrl+b", "toggle_sidebar", "側欄", show=False),
-        Binding("f4", "toggle_advanced", "進階設定", key_display="F4"),
+        Binding("f4", "toggle_sidebar", "設定", key_display="F4"),
         Binding("f2", "toggle_regex", "Regex", show=False),
         Binding("f3", "toggle_case", "大小寫", show=False),
         Binding("question_mark", "help", "說明", key_display="?"),
@@ -325,26 +325,26 @@ class RgSearchTui(App):
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
         with Horizontal():
+            # 左邊只放設定；設定好之後收起來（F4 / Ctrl+B），每次搜尋後也會自動收起。
             with VerticalScroll(id="sidebar"):
                 yield Label("情境")
                 yield Select([(name, name) for name in PRESETS], value=self._preset, allow_blank=False, id="preset")
-                yield Label("搜尋文字（↑↓ 歷史）")
-                yield HistoryInput(self._query, placeholder="關鍵字，按 Enter 搜尋", id="query")
-                yield Static(id="scope")
-                # 設定好之後收起來；F4 或點標題再打開。
-                with Collapsible(title="進階設定（F4）", collapsed=self._has_saved, id="advanced"):
-                    yield Label("資料夾（多個用 ; 分隔）")
-                    yield Input(self._folder, id="folders")
-                    yield Label("包含檔案")
-                    yield Input(self._include, id="include")
-                    yield Label("排除檔案")
-                    yield Input(self._exclude, id="exclude")
-                    yield Checkbox("Regex  (F2)", self._saved_flags["regex"], id="regex")
-                    yield Checkbox("區分大小寫  (F3)", self._saved_flags["case"], id="case")
-                    yield Checkbox("包含子資料夾", self._saved_flags["recursive"], id="recursive")
-                    yield Checkbox("也比對檔名", self._saved_flags["match_filename"], id="match_filename")
-                    yield Static(f"引擎：{self._engine_label()}\n編碼：{self._encoding}\n按 ? 看所有快捷鍵", id="engine")
+                yield Label("資料夾（多個用 ; 分隔）")
+                yield Input(self._folder, id="folders")
+                yield Label("包含檔案")
+                yield Input(self._include, id="include")
+                yield Label("排除檔案")
+                yield Input(self._exclude, id="exclude")
+                yield Checkbox("Regex  (F2)", self._saved_flags["regex"], id="regex")
+                yield Checkbox("區分大小寫  (F3)", self._saved_flags["case"], id="case")
+                yield Checkbox("包含子資料夾", self._saved_flags["recursive"], id="recursive")
+                yield Checkbox("也比對檔名", self._saved_flags["match_filename"], id="match_filename")
+                yield Static(f"引擎：{self._engine_label()}\n編碼：{self._encoding}\n按 F4 收起設定、? 看所有快捷鍵", id="engine")
             with Vertical(id="main"):
+                # 搜尋框固定在右上最上面；旁邊一行摘要，設定收起來也知道搜哪裡。
+                with Horizontal(id="searchbar"):
+                    yield HistoryInput(self._query, placeholder="搜尋文字，按 Enter 搜尋（↑↓ 歷史）", id="query")
+                    yield Static(id="scope")
                 yield Static(id="filterbar")
                 yield Input(placeholder="再篩選：空白分隔多個字，-字 表示排除（例：timeout -health）", id="refine")
                 yield DataTable(id="files", cursor_type="row", zebra_stripes=True)
@@ -364,6 +364,8 @@ class RgSearchTui(App):
             query.history = json.loads(HISTORY_FILE.read_text(encoding="utf-8"))[:20]
         except Exception:  # noqa: BLE001
             pass
+        # 已經設定過就直接收起左邊設定，畫面只剩搜尋與結果。
+        self.query_one("#sidebar").display = not self._has_saved
         query.focus()
         self._update_scope()
         self._update_filterbar()
@@ -407,7 +409,7 @@ class RgSearchTui(App):
             match_filename=self.query_one("#match_filename", Checkbox).value,
         )
         self._save_tui_settings()
-        self.query_one("#advanced", Collapsible).collapsed = True
+        self.query_one("#sidebar").display = False
         self._stop = threading.Event()
         self._started = time.monotonic()
         self._file_idx = self._hit_idx = 0
@@ -565,13 +567,12 @@ class RgSearchTui(App):
             return
         names = [Path(p.strip()).name or p.strip() for p in folders.split(";") if p.strip()]
         t = Text()
-        t.append("搜 ", style="#5c6578")
+        t.append(f"{self._preset}  ", style="bold #7aa2f7")
         t.append(", ".join(names) or "（未設定資料夾）", style="#c0caf5")
-        t.append("\n檔 ", style="#5c6578")
+        t.append("  ")
         t.append(include or "*", style="#c0caf5")
         if flags:
-            t.append("\n＋ ", style="#5c6578")
-            t.append(" ".join(flags), style="#e0af68")
+            t.append("  " + " ".join(flags), style="#e0af68")
         self.query_one("#scope", Static).update(t)
 
     def _save_tui_settings(self) -> None:
@@ -591,10 +592,6 @@ class RgSearchTui(App):
             path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
         except Exception:  # noqa: BLE001
             pass
-
-    def action_toggle_advanced(self) -> None:
-        box = self.query_one("#advanced", Collapsible)
-        box.collapsed = not box.collapsed
 
     def _update_filterbar(self) -> None:
         t = Text()

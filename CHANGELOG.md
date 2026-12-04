@@ -9,7 +9,7 @@
 - Open in VS Code at the hit line, copy hit with context, export filtered hits, search history
 - `tui` optional dependency, `run_rg_search_tui.bat` launcher, and TUI tests
 - GUI "也比對檔名" option in Settings: files whose name matches the query are listed even when their content has no hit (shown as 檔名 in the hit column, preview shows the file head)
-- TUI 情境 (查 log / 查 SQL / 查 Java / 自訂) presets, collapsible 進階設定 (F4) that folds after each search, one-line scope summary, remembered settings in `~/.rg_search_tui/settings.json`, `-p log|sql|java`, and 也比對檔名 checkbox; the ERROR/WARN level bar only shows in the log preset
+- TUI layout: search box at the top of the right pane with a one-line scope summary; left pane holds settings only (情境 presets 查 log / 查 SQL / 查 Java / 自訂, folders, patterns, toggles incl. 也比對檔名), toggled with F4 / Ctrl+B and hidden after each search; settings remembered in `~/.rg_search_tui/settings.json`; `-p log|sql|java`; ERROR/WARN level bar only in the log preset
 
 ## 0.1.0 - 2026-03-31
 
