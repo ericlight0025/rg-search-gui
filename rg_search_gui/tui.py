@@ -21,7 +21,7 @@ from rich.text import Text
 from textual import on, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.containers import Container, Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Checkbox, DataTable, Footer, Header, Input, Label, RichLog, Select, Static
 
@@ -52,6 +52,16 @@ PRESETS: dict[str, dict] = {
     "自訂": {},
 }
 DEFAULT_PRESET = "查 log"
+
+# 版型：F6 輪流切換，名稱對應 #body 的 CSS class。
+LAYOUTS: list[tuple[str, str]] = [
+    ("預覽在上", "flip"),        # 預設：預覽在上（內容在畫面中間）、清單在下
+    ("標準", "standard"),        # 上清單（依筆數長高）、下預覽
+    ("左右", "side"),            # 左清單、右預覽
+    ("專注預覽", "focus"),       # 清單最多 5 行，預覽最大
+    ("清單為主", "list"),        # 只看清單，Enter 開完整檢視
+]
+DEFAULT_LAYOUT = "flip"
 
 
 def _settings_file() -> Path:
@@ -236,38 +246,52 @@ class RgSearchTui(App):
     #query:focus { border: tall #7aa2f7; }
     #scope { width: auto; max-width: 60; height: 3; content-align: left middle; padding: 0 1; color: #9aa5b8; }
     #main { width: 1fr; }
-    #filterbar { height: 1; background: #161a21; color: #8b95a7; padding: 0 1; }
+    #infobar { height: 1; background: #161a21; }
+    #status { width: auto; height: 1; color: #c0caf5; padding: 0 1; }
+    #filterbar { width: 1fr; height: 1; color: #8b95a7; padding: 0 1; }
     #refine { display: none; border: tall #e0af68; background: #0f1115; height: 3; }
-    #files { height: 1fr; max-height: 12; border: tall #2a303b; }
+    #body { height: 1fr; layout: vertical; }
+    #files-pane { height: auto; max-height: 15; }
+    #files { height: auto; max-height: 15; border: tall #2a303b; scrollbar-size: 1 1;
+             scrollbar-color: #2a303b; scrollbar-background: #161a21; }
     #files:focus { border: tall #7aa2f7; }
+    #preview-pane { height: 1fr; }
     #preview-title { height: 1; background: #1f2430; color: #7aa2f7; padding: 0 1; }
-    #preview { height: 1fr; border: tall #2a303b; background: #0c0e12; }
+    #preview { height: 1fr; border: tall #2a303b; background: #0c0e12;
+               scrollbar-size: 1 1; scrollbar-color: #2a303b; scrollbar-background: #0c0e12; }
     #preview:focus { border: tall #7aa2f7; }
-    #status { height: 1; background: #1f2430; color: #c0caf5; padding: 0 1; }
+    #body.side { layout: horizontal; }
+    #body.side #files-pane { width: 42%; height: 1fr; max-height: 100%; }
+    #body.side #files, #body.list #files { height: 1fr; max-height: 100%; }
+    #body.side #preview-pane { width: 1fr; }
+    #body.focus #files-pane, #body.focus #files { max-height: 7; }
+    #body.list #files-pane { height: 1fr; max-height: 100%; }
+    #body.list #preview-pane { display: none; }
     """
     BINDINGS = [
         Binding("n", "next_hit", "下一筆"),
         Binding("N", "prev_hit", "上一筆"),
-        Binding("right_square_bracket", "next_file", "下個檔", key_display="]"),
+        Binding("o", "open_editor", "VS Code 開"),
+        Binding("y", "copy_hit", "複製"),
+        Binding("right_square_bracket", "next_file", "下個檔", key_display="]", show=False),
         Binding("left_square_bracket", "prev_file", "上個檔", show=False),
-        Binding("f", "refine", "再篩選"),
+        Binding("f", "refine", "再篩選", show=False),
         Binding("1", "level(1)", "ERROR", show=False),
         Binding("2", "level(2)", "ERROR+WARN", show=False),
         Binding("0", "level(0)", "全部", show=False),
-        Binding("plus,equals_sign", "context(1)", "前後文", key_display="+/-"),
+        Binding("plus,equals_sign", "context(1)", "前後文", key_display="+/-", show=False),
         Binding("minus", "context(-1)", "前後文-", show=False),
         Binding("s", "sort", "排序", show=False),
-        Binding("o", "open_editor", "開啟"),
-        Binding("y", "copy_hit", "複製"),
         Binding("e", "export", "匯出", show=False),
         Binding("escape", "stop", "停止", show=False),
         Binding("slash", "focus_query", "搜尋框", key_display="/"),
         Binding("ctrl+b", "toggle_sidebar", "側欄", show=False),
         Binding("f4", "toggle_sidebar", "設定", key_display="F4"),
+        Binding("f6", "cycle_layout", "版型", key_display="F6"),
         Binding("f2", "toggle_regex", "Regex", show=False),
         Binding("f3", "toggle_case", "大小寫", show=False),
         Binding("question_mark", "help", "說明", key_display="?"),
-        Binding("ctrl+q", "quit", "離開"),
+        Binding("ctrl+q", "quit", "離開", show=False),
     ]
 
     def __init__(
@@ -294,6 +318,8 @@ class RgSearchTui(App):
         self._query = query
         self._include = include if include is not None else saved.get("include", base.get("include", "*.log"))
         self._exclude = exclude if exclude is not None else saved.get("exclude", base.get("exclude", "*.gz"))
+        layout_keys = [key for _name, key in LAYOUTS]
+        self._layout = saved.get("layout") if saved.get("layout") in layout_keys else DEFAULT_LAYOUT
         self._saved_flags = {
             "regex": bool(saved.get("regex", False)),
             "case": bool(saved.get("case", False)),
@@ -345,12 +371,17 @@ class RgSearchTui(App):
                 with Horizontal(id="searchbar"):
                     yield HistoryInput(self._query, placeholder="搜尋文字，按 Enter 搜尋（↑↓ 歷史）", id="query")
                     yield Static(id="scope")
-                yield Static(id="filterbar")
+                # 搜尋框下一行：左邊是結果統計，右邊只列「改過」的篩選條件。
+                with Horizontal(id="infobar"):
+                    yield Static("就緒", id="status")
+                    yield Static(id="filterbar")
                 yield Input(placeholder="再篩選：空白分隔多個字，-字 表示排除（例：timeout -health）", id="refine")
-                yield DataTable(id="files", cursor_type="row", zebra_stripes=True)
-                yield Static(id="preview-title")
-                yield RichLog(id="preview", auto_scroll=False, wrap=False, markup=False, highlight=False)
-        yield Static("就緒。輸入關鍵字後按 Enter 開始搜尋。", id="status")
+                with Container(id="body", classes=self._layout):
+                    with Vertical(id="files-pane"):
+                        yield DataTable(id="files", cursor_type="row", zebra_stripes=True)
+                    with Vertical(id="preview-pane"):
+                        yield Static(id="preview-title")
+                        yield RichLog(id="preview", auto_scroll=False, wrap=False, markup=False, highlight=False)
         yield Footer()
 
     def on_mount(self) -> None:
@@ -367,6 +398,8 @@ class RgSearchTui(App):
         # 已經設定過就直接收起左邊設定，畫面只剩搜尋與結果。
         self.query_one("#sidebar").display = not self._has_saved
         query.focus()
+        self._apply_layout()
+        self._show_welcome()
         self._update_scope()
         self._update_filterbar()
         if self._auto_search and self._query:
@@ -467,6 +500,9 @@ class RgSearchTui(App):
             self._view, self._file_idx, self._hit_idx = [], -1, 0  # 搜完從第一個檔案開始
             self._rendered_key = None
             self._rebuild()
+            # 搜完把焦點交給檔案清單，n/N、o、y 直接可用；按 / 回搜尋框。
+            if self._view:
+                self.query_one("#files", DataTable).focus()
             return
         # 串流中只更新狀態列；檔案清單最多每 0.5 秒重建一次，預覽等搜完再畫。
         self._set_status(summary)
@@ -506,7 +542,12 @@ class RgSearchTui(App):
                 size, mtime = f"{st.st_size / 1048576:,.1f} MB", datetime.fromtimestamp(st.st_mtime).strftime("%m-%d %H:%M")
             except OSError:
                 size = mtime = "-"
-            table.add_row(r.relative_path, f"{len(hits):,}" if r.hits else "檔名", size, mtime, key=str(i))
+            parent, _, name = r.relative_path.rpartition("/")
+            label = Text()
+            if parent:
+                label.append(parent + "/", style="#5c6578")
+            label.append(name, style="bold")
+            table.add_row(label, f"{len(hits):,}" if r.hits else "檔名", size, mtime, key=str(i))
             if r.full_path == current:
                 new_idx = i
         shown = sum(len(h) for r, h in view if r.hits)
@@ -585,6 +626,7 @@ class RgSearchTui(App):
             "case": self.query_one("#case", Checkbox).value,
             "recursive": self.query_one("#recursive", Checkbox).value,
             "match_filename": self.query_one("#match_filename", Checkbox).value,
+            "layout": self._layout,
         }
         try:
             path = _settings_file()
@@ -604,13 +646,49 @@ class RgSearchTui(App):
                 else:
                     t.append(f" {k}:{name} ", style="#8b95a7")
             t.append("   ", style="#5c6578")
-        t.append("篩選 ", style="#5c6578")
-        t.append(" ".join(self._refine) or "（無，按 f）", style="bold #e0af68" if self._refine else "#5c6578")
-        t.append("   前後文 ", style="#5c6578")
-        t.append(f"±{CONTEXTS[self._context_i]}", style="bold #c0caf5")
-        t.append("   排序 ", style="#5c6578")
-        t.append(SORTS[self._sort_i], style="bold #c0caf5")
+        # 只顯示改過的條件，預設值不佔畫面。
+        if self._refine:
+            t.append("篩選 ", style="#5c6578")
+            t.append(" ".join(self._refine) + "   ", style="bold #e0af68")
+        if self._context_i != 1:
+            t.append("前後文 ", style="#5c6578")
+            t.append(f"±{CONTEXTS[self._context_i]}   ", style="bold #c0caf5")
+        if self._sort_i != 0:
+            t.append("排序 ", style="#5c6578")
+            t.append(SORTS[self._sort_i] + "   ", style="bold #c0caf5")
+        name = next(n for n, key in LAYOUTS if key == self._layout)
+        t.append(f"版型 {name}", style="#3b4252")
         self.query_one("#filterbar", Static).update(t)
+
+    # ---------------------------------------------------------------- 版型
+    def _apply_layout(self) -> None:
+        body = self.query_one("#body", Container)
+        for _name, key in LAYOUTS:
+            body.set_class(key == self._layout, key)
+        files, preview = self.query_one("#files-pane"), self.query_one("#preview-pane")
+        if self._layout == "flip":
+            body.move_child(files, after=preview)
+        else:
+            body.move_child(files, before=preview)
+
+    def action_cycle_layout(self) -> None:
+        keys = [key for _name, key in LAYOUTS]
+        self._layout = keys[(keys.index(self._layout) + 1) % len(keys)]
+        self._apply_layout()
+        self._update_filterbar()
+        self._save_tui_settings()
+
+    def _show_welcome(self) -> None:
+        log = self.query_one("#preview", RichLog)
+        log.clear()
+        hint = Text()
+        hint.append("\n  輸入關鍵字，按 Enter 搜尋\n\n", style="bold #c0caf5")
+        for key, desc in (("F4", "打開／收起左邊設定（情境、資料夾、檔案類型）"), ("F6", "切換版型"),
+                          ("n / N", "下一筆／上一筆命中"), ("o", "用 VS Code 開到那一行"),
+                          ("/", "回到搜尋框"), ("?", "所有快捷鍵")):
+            hint.append(f"  {key:>6}  ", style="bold #7aa2f7")
+            hint.append(desc + "\n", style="#8b95a7")
+        log.write(hint)
 
     # ---------------------------------------------------------------- 導覽
     def _goto(self, file_idx: int, hit_idx: int) -> None:
@@ -670,7 +748,7 @@ class RgSearchTui(App):
         opts = self._options
         row = Text(style="on #232a3d" if is_current else "")
         if is_current:
-            row.append(f"{n:>8} ", style="bold #1a1b26 on #e0af68")
+            row.append(f"{n:>8} ", style="bold #e0af68")
             row.append("▶ ", style="bold #e0af68")
         else:
             row.append(f"{n:>8} ", style="#e0af68" if is_hit else "#4c5566")
