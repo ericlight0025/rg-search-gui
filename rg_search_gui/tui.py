@@ -55,12 +55,13 @@ DEFAULT_PRESET = "查 log"
 
 # 版型：F6 輪流切換，名稱對應 #body 的 CSS class。
 LAYOUTS: list[tuple[str, str]] = [
+    ("預覽在上", "flip"),        # 預設：預覽在上（內容在畫面中間）、清單在下
     ("標準", "standard"),        # 上清單（依筆數長高）、下預覽
     ("左右", "side"),            # 左清單、右預覽
     ("專注預覽", "focus"),       # 清單最多 5 行，預覽最大
     ("清單為主", "list"),        # 只看清單，Enter 開完整檢視
-    ("預覽在上", "flip"),        # 預覽在上、清單在下
 ]
+DEFAULT_LAYOUT = "flip"
 
 
 def _settings_file() -> Path:
@@ -318,7 +319,7 @@ class RgSearchTui(App):
         self._include = include if include is not None else saved.get("include", base.get("include", "*.log"))
         self._exclude = exclude if exclude is not None else saved.get("exclude", base.get("exclude", "*.gz"))
         layout_keys = [key for _name, key in LAYOUTS]
-        self._layout = saved.get("layout") if saved.get("layout") in layout_keys else "standard"
+        self._layout = saved.get("layout") if saved.get("layout") in layout_keys else DEFAULT_LAYOUT
         self._saved_flags = {
             "regex": bool(saved.get("regex", False)),
             "case": bool(saved.get("case", False)),
