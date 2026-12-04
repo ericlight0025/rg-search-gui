@@ -282,3 +282,45 @@ def _sorted_results(results: Iterable[SearchFileResult], sort_mode: str) -> list
 
 
 
+
+
+_MAPPER_OPEN_RE = re.compile(r"<\s*(select|insert|update|delete|sql)\b[^>]*?\bid\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
+_MAPPER_NS_RE = re.compile(r"<\s*mapper\b[^>]*?\bnamespace\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
+
+
+def find_mapper_block(lines: list[str], line_number: int, max_lines: int = 300) -> tuple[int, int, str] | None:
+    """MyBatis mapper：找出包住第 line_number 行的 <select|insert|update|delete|sql id="…"> 區塊。
+
+    回傳 (起始行, 結束行, "namespace.id")（行號從 1 起算）；不在區塊內、或區塊超過 max_lines 行就回傳 None。
+    """
+    if not 1 <= line_number <= len(lines):
+        return None
+    start = None
+    for n in range(line_number, max(0, line_number - max_lines), -1):
+        text = lines[n - 1]
+        match = _MAPPER_OPEN_RE.search(text)
+        if match:
+            start, tag, block_id = n, match.group(1).lower(), match.group(2)
+            break
+        if n != line_number and re.search(r"</\s*(select|insert|update|delete|sql)\s*>", text, re.IGNORECASE):
+            return None  # 往上先遇到別的區塊結尾 → 命中行在區塊外
+    if start is None:
+        return None
+    end = None
+    close = re.compile(rf"</\s*{tag}\s*>", re.IGNORECASE)
+    for n in range(start, min(len(lines), start + max_lines) + 1):
+        if close.search(lines[n - 1]):
+            end = n
+            break
+        if n == start and re.search(r"/\s*>\s*$", lines[n - 1]):
+            end = n  # <select ... /> 自我結束
+            break
+    if end is None or end < line_number:
+        return None
+    namespace = ""
+    for text in lines[:start]:
+        ns = _MAPPER_NS_RE.search(text)
+        if ns:
+            namespace = ns.group(1)
+            break
+    return start, end, f"{namespace}.{block_id}" if namespace else block_id

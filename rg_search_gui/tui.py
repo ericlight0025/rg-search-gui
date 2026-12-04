@@ -28,7 +28,7 @@ from textual.widgets import Checkbox, DataTable, Footer, Header, Input, Label, R
 
 from rg_search_gui.engine_detection import _detect_engine_info
 from rg_search_gui.models import SearchFileResult, SearchHit, SearchOptions
-from rg_search_gui.search_helpers import _find_match_spans, _split_patterns
+from rg_search_gui.search_helpers import _find_match_spans, _split_patterns, find_mapper_block
 from rg_search_gui.search_service import (
     _is_rg_engine,
     _search_with_python_fallback_stream,
@@ -48,6 +48,7 @@ HISTORY_FILE = Path.home() / ".rg_search_tui" / "history.json"
 # 情境：選了就帶好檔案範圍與選項；logs=True 才顯示 ERROR/WARN 層級篩選。
 PRESETS: dict[str, dict] = {
     "查 log": {"include": "*.log", "exclude": "*.gz", "match_filename": False, "logs": True},
+    "查 Code": {"include": "*.js;*.jsp;*.java;*.xml;*.sql", "exclude": ".git;target;node_modules", "match_filename": True, "logs": False},
     "查 SQL": {"include": "*.sql;*.xml", "exclude": ".git;target", "match_filename": True, "logs": False},
     "查 Java": {"include": "*.java;*.jsp;*.js;*.xml", "exclude": ".git;target;node_modules", "match_filename": False, "logs": False},
     "自訂": {},
@@ -72,7 +73,7 @@ MODES: dict[str, dict] = {
             "layout": DEFAULT_LAYOUT, "sort": 0, "filename_option": True},
     "log": {"title": "RG Log  ·  log 搜尋", "presets": ["查 log", "自訂"], "preset": "查 log",
             "layout": "standard", "sort": 2, "filename_option": False},
-    "code": {"title": "RG Code  ·  Java／SQL 搜尋", "presets": ["查 SQL", "查 Java", "自訂"], "preset": "查 SQL",
+    "code": {"title": "RG Code  ·  Java／SQL 搜尋", "presets": ["查 Code", "查 SQL", "查 Java", "自訂"], "preset": "查 Code",
              "layout": "flip", "sort": 0, "filename_option": True},
 }
 
@@ -370,6 +371,7 @@ class RgSearchTui(App):
             "regex": bool(saved.get("regex", False)),
             "case": bool(saved.get("case", False)),
             "recursive": bool(saved.get("recursive", True)),
+            "whole_word": bool(saved.get("whole_word", False)),
             "match_filename": cfg["filename_option"]
             and bool(saved.get("match_filename", base.get("match_filename", False))),
         }
@@ -414,6 +416,7 @@ class RgSearchTui(App):
                 match_name = Checkbox("也比對檔名", self._saved_flags["match_filename"], id="match_filename")
                 match_name.display = MODES[self._mode]["filename_option"]  # log 用不到，不顯示
                 yield match_name
+                yield Checkbox("整字比對", self._saved_flags["whole_word"], id="whole_word")
                 yield Static(f"引擎：{self._engine_label()}\n編碼：{self._encoding}\n按 F4 收起設定、? 看所有快捷鍵", id="engine")
             with Vertical(id="main"):
                 # 搜尋框固定在右上最上面；旁邊一行摘要，設定收起來也知道搜哪裡。
@@ -490,6 +493,7 @@ class RgSearchTui(App):
             encoding=self._encoding,
             max_file_size_mb=0,
             match_filename=self.query_one("#match_filename", Checkbox).value,
+            whole_word=self.query_one("#whole_word", Checkbox).value,
         )
         self._save_tui_settings()
         self.query_one("#sidebar").display = False
@@ -646,7 +650,7 @@ class RgSearchTui(App):
         self._update_filterbar()
 
     @on(Input.Changed, "#folders, #include, #exclude")
-    @on(Checkbox.Changed, "#regex, #case, #recursive, #match_filename")
+    @on(Checkbox.Changed, "#regex, #case, #recursive, #match_filename, #whole_word")
     def _settings_changed(self) -> None:
         self._update_scope()
 
@@ -655,7 +659,7 @@ class RgSearchTui(App):
         try:
             folders = self.query_one("#folders", Input).value
             include = self.query_one("#include", Input).value
-            flags = [name for wid, name in (("regex", "Regex"), ("case", "大小寫"), ("match_filename", "含檔名"))
+            flags = [name for wid, name in (("regex", "Regex"), ("case", "大小寫"), ("match_filename", "含檔名"), ("whole_word", "整字"))
                      if self.query_one(f"#{wid}", Checkbox).value]
             if not self.query_one("#recursive", Checkbox).value:
                 flags.append("不含子資料夾")
@@ -681,6 +685,7 @@ class RgSearchTui(App):
             "case": self.query_one("#case", Checkbox).value,
             "recursive": self.query_one("#recursive", Checkbox).value,
             "match_filename": self.query_one("#match_filename", Checkbox).value,
+            "whole_word": self.query_one("#whole_word", Checkbox).value,
             "layout": self._layout,
         }
         try:
@@ -799,6 +804,16 @@ class RgSearchTui(App):
             self._goto(self._file_idx - 1, 0)
 
     # ---------------------------------------------------------------- 預覽
+    @staticmethod
+    def _highlight_query(opts) -> tuple[str, bool, bool]:
+        """標色用的 (查詢, 區分大小寫, 是否 regex)；整字比對時只標整字。"""
+        if not opts:
+            return "", False, False
+        if opts.whole_word:
+            body = opts.text if opts.use_regex else re.escape(opts.text)
+            return rf"(?<!\w)(?:{body})(?!\w)", opts.case_sensitive, True
+        return opts.text, opts.case_sensitive, opts.use_regex
+
     def _paint(self, n: int, content: str, is_hit: bool, is_current: bool) -> Text:
         opts = self._options
         row = Text(style="on #232a3d" if is_current else "")
@@ -809,8 +824,7 @@ class RgSearchTui(App):
             row.append(f"{n:>8} ", style="#e0af68" if is_hit else "#4c5566")
             row.append("▌ " if is_hit else "  ", style="#e0af68")
         row.append_text(_style_line(content, "#c0caf5" if is_hit else "#6b7385",
-                                    opts.text if opts else "", opts.case_sensitive if opts else False,
-                                    opts.use_regex if opts else False, is_hit))
+                                    *self._highlight_query(opts), is_hit))
         if is_current:
             row.pad_right(max(0, 400 - len(row)))  # 整行底色延伸到右邊
         return row
@@ -833,6 +847,19 @@ class RgSearchTui(App):
         self._line_cache = (path, cache)
         return cache
 
+    def _mapper_block(self, path: Path, line_number: int) -> tuple[int, int, str] | None:
+        """.xml 命中行所在的 mapper 區塊 (起, 迄, namespace.id)；不是 mapper 就 None。"""
+        if path.suffix.lower() != ".xml":
+            return None
+        try:
+            if path.stat().st_size > 5_000_000:
+                return None
+            with _open_text(path, self._encoding) as fh:
+                lines = fh.read().splitlines()
+        except OSError:
+            return None
+        return find_mapper_block(lines, line_number)
+
     def _render_preview(self, force: bool = False) -> None:
         if self._searching or self._file_idx < 0 or self._file_idx >= len(self._view):
             return
@@ -846,13 +873,22 @@ class RgSearchTui(App):
         page = self._hit_idx // PAGE
         page_hits = hits[page * PAGE:(page + 1) * PAGE]
         ctx = CONTEXTS[self._context_i]
-        wanted: dict[int, bool] = {}
-        for hit in page_hits:
-            for n in range(max(1, hit.line_number - ctx), hit.line_number + ctx + 1):
-                wanted.setdefault(n, False)
-            wanted[hit.line_number] = True
-        lines = self._read_lines(result.full_path, set(wanted))
         current_line = hits[self._hit_idx].line_number
+        wanted: dict[int, bool] = {}
+        block = self._mapper_block(result.full_path, current_line)
+        if block:
+            # MyBatis mapper：直接顯示整個 <select id="…"> 區塊，不用再自己往上下翻。
+            for n in range(block[0], block[1] + 1):
+                wanted[n] = False
+            for hit in hits:
+                if block[0] <= hit.line_number <= block[1]:
+                    wanted[hit.line_number] = True
+        else:
+            for hit in page_hits:
+                for n in range(max(1, hit.line_number - ctx), hit.line_number + ctx + 1):
+                    wanted.setdefault(n, False)
+                wanted[hit.line_number] = True
+        lines = self._read_lines(result.full_path, set(wanted))
         log = self.query_one("#preview", RichLog)
         log.clear()
         target_y = 0
@@ -870,6 +906,8 @@ class RgSearchTui(App):
         pages = (len(hits) - 1) // PAGE + 1
         title = Text()
         title.append(f"{result.relative_path}", style="bold #7aa2f7")
+        if block:
+            title.append(f"  {block[2]}", style="bold #9ece6a")
         title.append(f"   第 {self._hit_idx + 1:,} / {len(hits):,} 筆", style="bold #e0af68")
         title.append(f"   第 {current_line:,} 行", style="#8b95a7")
         if pages > 1:

@@ -155,6 +155,53 @@ class FallbackAndGlobTests(unittest.TestCase):
         self.assertEqual(len(results), 1)
 
 
+class WholeWordTests(unittest.TestCase):
+    def _tree(self, root: Path) -> None:
+        (root / "a.sql").write_text("select USER_ID from t\nselect USER_ID_OLD from t\n", encoding="utf-8")
+
+    def test_python_fallback_whole_word(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            self._tree(root)
+            res = _search_with_python_fallback_stream(_options(root, "user_id", whole_word=True))
+            self.assertEqual([h.line_number for h in res[0].hits], [1])
+            res = _search_with_python_fallback_stream(_options(root, "user_id"))
+            self.assertEqual(len(res[0].hits), 2)
+
+    @unittest.skipUnless(shutil.which("rg"), "需要 rg")
+    def test_rg_whole_word(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            self._tree(root)
+            res = _search_with_rg_stream(shutil.which("rg"), _options(root, "user_id", whole_word=True))
+            self.assertEqual([h.line_number for h in res[0].hits], [1])
+
+
+class MapperBlockTests(unittest.TestCase):
+    XML = [
+        '<mapper namespace="com.x.PolicyMapper">',
+        '  <select id="findA" resultType="m">',
+        "    select * from policy",
+        "     where id = #{id}",
+        "  </select>",
+        '  <update id="upB">',
+        "    update policy set a = 1",
+        "  </update>",
+        "  <!-- 區塊外 -->",
+        "</mapper>",
+    ]
+
+    def test_finds_enclosing_block_and_id(self) -> None:
+        from rg_search_gui.search_helpers import find_mapper_block
+        self.assertEqual(find_mapper_block(self.XML, 4), (2, 5, "com.x.PolicyMapper.findA"))
+        self.assertEqual(find_mapper_block(self.XML, 7), (6, 8, "com.x.PolicyMapper.upB"))
+
+    def test_outside_block_is_none(self) -> None:
+        from rg_search_gui.search_helpers import find_mapper_block
+        self.assertIsNone(find_mapper_block(self.XML, 9))
+        self.assertIsNone(find_mapper_block(self.XML, 1))
+
+
 class FilenameMatchTests(unittest.TestCase):
     """勾選「也比對檔名」時，檔名含關鍵字但內容沒有的檔案也要列出。"""
 
