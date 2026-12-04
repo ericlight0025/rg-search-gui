@@ -236,6 +236,29 @@ class TuiTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(app.query_one("#regex", Checkbox).value)
             self.assertTrue(app.query_one("#case", Checkbox).value)
 
+    async def test_f6_cycles_layouts_and_remembers_choice(self) -> None:
+        app = self._app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await self._search(app, pilot)
+            body = app.query_one("#body")
+            seen = []
+            for _ in range(len(tui.LAYOUTS)):
+                seen.append(app._layout)
+                self.assertTrue(body.has_class(app._layout))
+                await pilot.press("f6")
+                await pilot.pause()
+            self.assertEqual(seen, [key for _n, key in tui.LAYOUTS])
+            self.assertEqual(app._layout, "standard")
+            await pilot.press("f6")
+            await pilot.press("f6")
+            await pilot.press("f6")
+            await pilot.pause()
+            self.assertEqual(app._layout, "list")
+        app2 = self._app()
+        async with app2.run_test(size=(160, 40)):
+            self.assertEqual(app2._layout, "list")
+            self.assertTrue(app2.query_one("#body").has_class("list"))
+
     async def test_sql_preset_hides_settings_and_remembers_them(self) -> None:
         (self.logs / "POLICY_MAIN.sql").write_text("select 1 from dual\n", encoding="utf-8")
         (self.logs / "q.xml").write_text("<select>select * from policy_main</select>\n", encoding="utf-8")
