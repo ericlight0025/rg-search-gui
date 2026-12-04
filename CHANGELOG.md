@@ -11,6 +11,7 @@
 - GUI "也比對檔名" option in Settings: files whose name matches the query are listed even when their content has no hit (shown as 檔名 in the hit column, preview shows the file head)
 - TUI layout: search box at the top of the right pane with a one-line scope summary; left pane holds settings only (情境 presets 查 log / 查 SQL / 查 Java / 自訂, folders, patterns, toggles incl. 也比對檔名), toggled with F4 / Ctrl+B and hidden after each search; settings remembered in `~/.rg_search_tui/settings.json`; `-p log|sql|java`; ERROR/WARN level bar only in the log preset
 - TUI F6 layouts (預覽在上 default / 標準 / 左右 / 專注預覽 / 清單為主), file list sized to its rows, status moved under the search box, filter bar shows only non-default settings, footer lists n/N/o/y/F4/F6, focus moves to the file list after a search, welcome hint before the first search, dim folder + bold file name, quieter scrollbars
+- `tools/build_portable.py`: builds a no-install Windows folder (embedded Python 3.12 + textual + rg.exe + `rg-code.bat` / `rg-log.bat` / `rg-search-tui.bat`); copy the folder to a machine with no Python and no network
 - TUI "整字比對" toggle (`rg --word-regexp`; Python fallback too): USER_ID no longer matches USER_ID_OLD; highlight follows
 - TUI preview of a MyBatis mapper `.xml` hit shows the whole `<select|insert|update|delete|sql id="…">` block and `namespace.id` in the title
 - `rg-code` default preset 查 Code (`*.js;*.jsp;*.java;*.xml;*.sql`, also match file names); `-p code`
