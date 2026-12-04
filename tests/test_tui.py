@@ -79,6 +79,21 @@ class TuiTestCase(unittest.IsolatedAsyncioTestCase):
         return str(app.query_one("#preview-title").render())
 
     @unittest.skipUnless(HAS_RG, "需要 rg")
+    async def test_escape_sequences_and_markup_in_content_are_shown_as_text(self) -> None:
+        (self.logs / "evil[b].log").write_text("OrderService \x1b]52;c;ZXZpbA==\x07 [/] done\n", encoding="utf-8")
+        app = self._app(include="evil*.log")
+        async with app.run_test(size=(160, 40)) as pilot:
+            await self._search(app, pilot)
+            self.assertEqual([r.relative_path for r, _ in app._view], ["evil[b].log"])
+            lines = [strip.text for strip in app.query_one("#preview").lines]
+            self.assertTrue(any("OrderService" in line for line in lines))
+            self.assertFalse(any("\x1b" in line or "\x07" in line for line in lines))
+            app._set_status("搜尋中… [/]")  # 查詢字含 [/] 不可讓畫面當掉
+            await pilot.press("enter")  # 完整檢視：標題含檔名 evil[b].log
+            await pilot.pause()
+            self.assertIn("evil[b].log", str(app.screen.query_one("#fv-title").render()))
+
+    @unittest.skipUnless(HAS_RG, "需要 rg")
     async def test_search_lists_files_by_hits_and_respects_include(self) -> None:
         app = self._app()
         async with app.run_test(size=(160, 40)) as pilot:
@@ -164,7 +179,7 @@ class TuiTestCase(unittest.IsolatedAsyncioTestCase):
                     await pilot.press("y")
                     copied = copy.call_args.args[0]
                 self.assertIn(app._current()[1].content, copied)
-                with patch.object(tui.shutil, "which", return_value="code"), patch.object(tui.subprocess, "Popen") as popen:
+                with patch.object(tui, "find_vscode", return_value="code"), patch("rg_search_gui.open_helpers.subprocess.Popen") as popen:
                     await pilot.press("o")
                     target = popen.call_args.args[0]
                 self.assertEqual(target[:2], ["code", "-g"])
@@ -183,7 +198,7 @@ class TuiTestCase(unittest.IsolatedAsyncioTestCase):
         async with app.run_test(size=(160, 40)) as pilot:
             await self._search(app, pilot)
             second, hits = app._view[1]
-            with patch.object(tui.shutil, "which", return_value="code"), patch.object(tui.subprocess, "Popen") as popen:
+            with patch.object(tui, "find_vscode", return_value="code"), patch("rg_search_gui.open_helpers.subprocess.Popen") as popen:
                 # 邊框 1 行 + 標題 1 行，第二個檔案在 y=3
                 await pilot.click("#files", offset=(5, 3))
                 await pilot.pause()

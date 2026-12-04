@@ -19,6 +19,11 @@ from tkinter import filedialog, font as tkfont, messagebox, ttk
 from rg_search_gui import __version__
 from rg_search_gui.engine_detection import _detect_engine_info
 from rg_search_gui.installer_service import install_ripgrep_with_winget
+from rg_search_gui.open_helpers import (  # noqa: F401  （保留舊名稱給既有程式與測試）
+    DANGEROUS_OPEN_SUFFIXES,
+    TEXT_EDITOR_SUFFIXES,
+    open_path_safely as _open_path_safely,
+)
 from rg_search_gui.models import ContextLine, EngineInfo, SearchFileResult, SearchHit, SearchOptions
 from rg_search_gui.privacy_helpers import display_root_label, redact_path_for_display
 from rg_search_gui.search_helpers import (
@@ -66,16 +71,6 @@ OBSIDIAN_NUMBER = "#d19a66"
 OBSIDIAN_TYPE = "#61afef"
 MATCH_BG = "#f6d365"
 MATCH_FG = "#000000"
-TEXT_EDITOR_SUFFIXES = {
-    ".cfg", ".conf", ".csv", ".env", ".ini", ".java", ".js", ".json", ".jsx", ".log", ".md", ".pyi",
-    ".sql", ".text", ".toml", ".ts", ".tsx", ".txt", ".xml", ".yaml", ".yml",
-}
-DANGEROUS_OPEN_SUFFIXES = {
-    ".appref-ms", ".bat", ".cmd", ".com", ".cpl", ".exe", ".hta", ".ins", ".isp", ".jse", ".lnk",
-    ".msc", ".msi", ".msp", ".ps1", ".ps1xml", ".ps2", ".ps2xml", ".psc1", ".psc2", ".py", ".pyw",
-    ".reg", ".scf", ".scr", ".sct", ".shb", ".url", ".vb", ".vbe", ".vbs", ".ws", ".wsc", ".wsf", ".wsh",
-}
-
 DEFAULT_PREVIEW_THEME = "Obsidian"
 _FILE_CACHE_MAX_SIZE = 64
 PREVIEW_THEMES: dict[str, dict[str, str]] = {
@@ -362,26 +357,6 @@ def apply_dark_theme(root: tk.Misc) -> None:
     root.option_add("*Listbox.foreground", DARK_TEXT)
     root.option_add("*Listbox.selectBackground", ACCENT)
     root.option_add("*Listbox.selectForeground", "#1b1e24")
-
-
-def _open_path_safely(file_path: Path, confirm: Callable[[Path], bool] | None = None) -> str | None:
-    suffix = file_path.suffix.lower()
-    try:
-        # 可執行或腳本類型只在檔案總管中定位，避免直接執行。
-        if suffix in DANGEROUS_OPEN_SUFFIXES:
-            subprocess.Popen(["explorer", f"/select,{file_path}"])
-            return "reveal"
-        # 常見文字檔改由文字編輯器開啟，避免 Windows 檔案關聯誤觸執行。
-        if suffix in TEXT_EDITOR_SUFFIXES:
-            subprocess.Popen(["notepad.exe", str(file_path)])
-            return "open_text"
-        # 其他類型（巨集文件、.jar、.pif…）黑名單列不完，交給關聯程式前一律先確認。
-        if confirm is None or not confirm(file_path):
-            return "cancelled"
-        os.startfile(str(file_path))
-        return "open"
-    except Exception:
-        return None
 
 
 def _create_dark_menu(master: tk.Misc) -> tk.Menu:

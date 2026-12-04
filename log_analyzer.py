@@ -306,14 +306,18 @@ def ensure_unchanged(idx: LogIndex) -> None:
         print(color(f"注意：Log 仍在寫入（多了 {size - idx.size:,} bytes），本次只分析開啟時的 {idx.line_count:,} 行。", "33"))
 
 
+# log 內容可能夾帶外部輸入的 ESC 控制序列；直接印到終端機會改剪貼簿（OSC 52）、偽造畫面，顯示前換成 �。
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0a-\x1f\x7f-\x9f]")
+
+
 def read_line(fh, idx: LogIndex, line_idx: int) -> str:
-    """依索引讀出單一行（原始內容，去掉換行）。"""
+    """依索引讀出單一行（去掉換行，終端機控制字元換成 �）。"""
     start, end = idx.offsets[line_idx], idx.offsets[line_idx + 1]
     fh.seek(start)
     text = fh.read(end - start).decode(idx.encoding, "replace")
     if line_idx == 0 and text.startswith("\ufeff"):
         text = text[1:]
-    return text.rstrip("\r\n")
+    return _CONTROL_CHARS_RE.sub("\ufffd", text.rstrip("\r\n"))
 
 
 def report_index(idx: LogIndex, elapsed: float, thread_regex: str) -> None:

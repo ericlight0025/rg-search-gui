@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Security
+
+- TUI open (`o`, click): no longer hands files to the Windows file association (`.js` ran under Windows Script Host, `.bat`/`.lnk`/`.url` ran directly); text files open in Notepad, executables are revealed in Explorer, others are refused. Shared with the GUI in `rg_search_gui/open_helpers.py`
+- VS Code is launched as `Code.exe`, not `bin\code.cmd` (cmd.exe parsed `&` in file names as a command separator, e.g. `a&calc.java`)
+- Executables (`rg`, `grep`, VS Code, Notepad, Explorer) are looked up without the current directory (Windows `shutil.which` searched it first) and `rg` only as `.exe`
+- Preview, file list, titles and `log_analyzer.py` replace terminal control characters with `�` (log lines could carry OSC 52 clipboard writes or screen-spoofing escape sequences)
+- File names, queries and rg messages are shown as plain text, not Textual markup (a name with `[/]` crashed the full view)
+- Preview highlight skips nested-quantifier regexes and scans at most 2,000 characters per line (Python `re` could hang where `rg` does not)
+- `rg --no-config` (ignore `RIPGREP_CONFIG_PATH`, which can set `--pre`)
+- Portable build: `.bat` runs `python.exe -I app\rg_launch.py` (`python -c` put the current directory first on `sys.path`); Python 3.12.8 -> 3.14.10; ssl, hashlib (OpenSSL) and sqlite removed; Python, ripgrep and all wheels pinned with SHA256
+
 ### Changed
 
 - License is now MIT (`LICENSE` and README said PolyForm Noncommercial while `pyproject.toml` already said MIT)
@@ -16,7 +27,7 @@
 - TUI layout: search box at the top of the right pane with a one-line scope summary; left pane holds settings only (情境 presets 查 log / 查 SQL / 查 Java / 自訂, folders, patterns, toggles incl. 也比對檔名), toggled with F4 / Ctrl+B and hidden after each search; settings remembered in `~/.rg_search_tui/settings.json`; `-p log|sql|java`; ERROR/WARN level bar only in the log preset
 - TUI F6 layouts (預覽在上 default / 標準 / 左右 / 專注預覽 / 清單為主), file list sized to its rows, status moved under the search box, filter bar shows only non-default settings, footer lists n/N/o/y/F4/F6, focus moves to the file list after a search, welcome hint before the first search, dim folder + bold file name, quieter scrollbars
 - Docs: stress test report (`docs/zh-TW/stress-test.md`) and no-install Windows guide (`docs/zh-TW/portable-windows.md`)
-- `tools/build_portable.py`: builds a no-install Windows folder (embedded Python 3.12 + textual + rg.exe + `rg-code.bat` / `rg-log.bat` / `rg-search-tui.bat`); copy the folder to a machine with no Python and no network
+- `tools/build_portable.py`: builds a no-install Windows folder (embedded Python 3.14 + textual + rg.exe + `rg-code.bat` / `rg-log.bat` / `rg-search-tui.bat`); copy the folder to a machine with no Python and no network
 - TUI "整字比對" toggle (`rg --word-regexp`; Python fallback too): USER_ID no longer matches USER_ID_OLD; highlight follows
 - TUI preview of a MyBatis mapper `.xml` hit shows the whole `<select|insert|update|delete|sql id="…">` block and `namespace.id` in the title
 - `rg-code` default preset 查 Code (`*.js;*.jsp;*.java;*.xml;*.sql`, also match file names); `-p code`

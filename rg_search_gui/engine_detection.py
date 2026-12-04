@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
 import subprocess
 from pathlib import Path
 
 from rg_search_gui.models import EngineInfo
+from rg_search_gui.open_helpers import which_outside_cwd
 
 
 def _detect_engine_info() -> EngineInfo:
@@ -37,12 +37,13 @@ def _detect_engine_info() -> EngineInfo:
             if candidate.exists():
                 return EngineInfo(executable=str(candidate), label="rg", version=_detect_engine_version(str(candidate)))
 
-    if shutil.which("rg"):
-        executable = shutil.which("rg")
-        return EngineInfo(executable=executable, label="rg", version=_detect_engine_version(executable or "rg"))
-    if shutil.which("grep"):
-        executable = shutil.which("grep")
-        return EngineInfo(executable=executable, label="grep", version=_detect_engine_version(executable or "grep"))
+    # 不用 shutil.which：Windows 上它會先找目前資料夾，而且可能找到 rg.bat（參數會經 cmd.exe 解析）。
+    executable = which_outside_cwd("rg")
+    if executable:
+        return EngineInfo(executable=executable, label="rg", version=_detect_engine_version(executable))
+    executable = which_outside_cwd("grep")
+    if executable:
+        return EngineInfo(executable=executable, label="grep", version=_detect_engine_version(executable))
     return EngineInfo(executable=None, label="unavailable")
 
 
