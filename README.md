@@ -234,7 +234,7 @@ If you later want a broader non-technical audience, add a GitHub Release with a 
 
 ## License
 
-[PolyForm Noncommercial 1.0.0](LICENSE) — 個人使用、研究、教育用途免費；**禁止商業使用**。
+[MIT](LICENSE) — 可自由使用、修改、散布（含商業用途），需保留版權與授權聲明。免安裝包內含的第三方軟體（Python、textual、rich、ripgrep 等）授權見包內 `THIRD_PARTY_NOTICES.txt`。
 
 ## Contributing
 
