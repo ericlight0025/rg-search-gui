@@ -18,10 +18,11 @@ from datetime import datetime
 from pathlib import Path
 
 from rich.text import Text
-from textual import on, work
+from textual import events, on, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Container, Horizontal, Vertical, VerticalScroll
+from textual.message import Message
 from textual.screen import ModalScreen
 from textual.widgets import Checkbox, DataTable, Footer, Header, Input, Label, RichLog, Select, Static
 
@@ -120,6 +121,22 @@ def _style_line(content: str, base: str, query: str, case: bool, regex: bool, ma
 
 
 # ---------------------------------------------------------------- 小元件
+class FileTable(DataTable):
+    """檔案清單：滑鼠點檔名欄，直接開啟那個檔案（跳到第一筆命中）。"""
+
+    class OpenRequested(Message):
+        def __init__(self, row: int) -> None:
+            super().__init__()
+            self.row = row
+
+    async def _on_click(self, event: events.Click) -> None:
+        # Textual 會依繼承鏈各呼叫一次 _on_click，DataTable 自己的選取邏輯照常執行，這裡不用 super()。
+        meta = event.style.meta
+        row, column = meta.get("row", -1), meta.get("column", -1)
+        if row is not None and row >= 0 and column == 0:
+            self.post_message(self.OpenRequested(row))
+
+
 class HistoryInput(Input):
     """搜尋框：↑↓ 叫回以前的搜尋。"""
 
@@ -378,7 +395,7 @@ class RgSearchTui(App):
                 yield Input(placeholder="再篩選：空白分隔多個字，-字 表示排除（例：timeout -health）", id="refine")
                 with Container(id="body", classes=self._layout):
                     with Vertical(id="files-pane"):
-                        yield DataTable(id="files", cursor_type="row", zebra_stripes=True)
+                        yield FileTable(id="files", cursor_type="row", zebra_stripes=True)
                     with Vertical(id="preview-pane"):
                         yield Static(id="preview-title")
                         yield RichLog(id="preview", auto_scroll=False, wrap=False, markup=False, highlight=False)
@@ -386,7 +403,7 @@ class RgSearchTui(App):
 
     def on_mount(self) -> None:
         table = self.query_one("#files", DataTable)
-        table.add_column("檔案", key="file", width=48)
+        table.add_column("檔案（點檔名開啟）", key="file", width=48)
         table.add_column("命中", key="hits", width=8)
         table.add_column("大小", key="size", width=9)
         table.add_column("修改時間", key="mtime", width=16)
@@ -878,16 +895,34 @@ class RgSearchTui(App):
 
     def action_open_editor(self) -> None:
         cur = self._current()
-        if not cur:
-            return
+        if cur:
+            self._open_file(cur[0].full_path, cur[1].line_number)
+
+    @on(FileTable.OpenRequested)
+    def _open_clicked(self, message: FileTable.OpenRequested) -> None:
+        if 0 <= message.row < len(self._view):
+            result, hits = self._view[message.row]
+            self._open_file(result.full_path, hits[0].line_number if hits else 1)
+
+    def _open_file(self, path: Path, line: int) -> None:
+        """有 VS Code 就開到那一行；沒有就用系統預設程式開。"""
         code = shutil.which("code")
-        if code:
-            subprocess.Popen([code, "-g", f"{cur[0].full_path}:{cur[1].line_number}"])
-            self.notify(f"已用 VS Code 開啟第 {cur[1].line_number:,} 行")
-        elif os.name == "nt":
-            os.startfile(cur[0].full_path)  # type: ignore[attr-defined]
-        else:
-            self.notify("找不到 VS Code（code 指令）", severity="warning")
+        try:
+            if code:
+                subprocess.Popen([code, "-g", f"{path}:{line}"])
+                self.notify(f"已用 VS Code 開啟 {path.name} 第 {line:,} 行")
+                return
+            if os.name == "nt":
+                os.startfile(path)  # type: ignore[attr-defined]
+            else:
+                opener = shutil.which("open") or shutil.which("xdg-open")
+                if not opener:
+                    self.notify("找不到 VS Code（code 指令）或系統開啟程式", severity="warning")
+                    return
+                subprocess.Popen([opener, str(path)])
+            self.notify(f"已開啟 {path.name}")
+        except OSError as exc:
+            self.notify(f"開啟失敗：{exc}", severity="error")
 
     def action_copy_hit(self) -> None:
         cur = self._current()
