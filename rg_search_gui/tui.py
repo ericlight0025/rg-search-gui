@@ -503,17 +503,21 @@ class RgSearchTui(App):
 
     @work(thread=True, exclusive=True)
     def _run_search(self, options: SearchOptions) -> None:
+        def warn(message: str) -> None:
+            self.call_from_thread(self.notify, message, severity="warning", timeout=12)
+
         def emit(results, count, current):
             self.call_from_thread(self._set_results, results, f"搜尋中… {count:,} 筆  {current}")
 
         try:
             if self._use_rg():
                 results = _search_with_rg_stream(
-                    self._engine.executable, options, "Matches desc", emit_result=emit, stop_event=self._stop
+                    self._engine.executable, options, "Matches desc", emit_result=emit, stop_event=self._stop,
+                    warning_callback=warn,
                 )
             else:
                 results = _search_with_python_fallback_stream(
-                    options, "Matches desc", emit_result=emit, stop_event=self._stop
+                    options, "Matches desc", emit_result=emit, stop_event=self._stop, warning_callback=warn
                 )
         except Exception as exc:  # noqa: BLE001
             self._searching = False
