@@ -13,6 +13,7 @@
 - TUI F6 layouts (預覽在上 default / 標準 / 左右 / 專注預覽 / 清單為主), file list sized to its rows, status moved under the search box, filter bar shows only non-default settings, footer lists n/N/o/y/F4/F6, focus moves to the file list after a search, welcome hint before the first search, dim folder + bold file name, quieter scrollbars
 - TUI: clicking a file name in the file list opens the file (VS Code at the first hit, otherwise the system default app)
 - `rg-log` (green bars, log presets, ERROR/WARN levels, newest-first sort) and `rg-code` (cyan bars, SQL/Java presets, 也比對檔名, 預覽在上) entry points sharing one TUI and search core, each with its own settings file; `run_rg_log.bat` / `run_rg_code.bat`
+- Performance (stress-tested up to 50,000 files): rg output is parsed as plain text (`--null --stats`) instead of `--json` (about 2x faster on huge result sets); 也比對檔名 uses `rg --files` instead of a Python directory walk (1.8 s -> 0.4 s at 50k files); results stop at 200,000 hits with a warning to narrow the search (was 41 s / 2.6 GB for 8.6M hits, now 0.5 s / 80 MB); `tools/stress_gen.py` and `tools/stress_bench.py` reproduce the tests
 
 ## 0.1.0 - 2026-03-31
 
