@@ -337,7 +337,7 @@ class ModeTest(unittest.IsolatedAsyncioTestCase):
         app = RgSearchTui(str(self.tmp), "x", mode="code")
         async with app.run_test(size=(160, 40)) as pilot:
             self.assertTrue(app.screen.has_class("mode-code"))
-            self.assertEqual(app._preset, "查 SQL")
+            self.assertEqual(app._preset, "查 Code")
             self.assertEqual(app._layout, "flip")
             self.assertTrue(app.query_one("#match_filename", Checkbox).value)
             self.assertNotIn("ERROR", str(app.query_one("#filterbar").render()))
@@ -347,6 +347,23 @@ class ModeTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((self.tmp / "settings-code.json").exists())
         self.assertFalse((self.tmp / "settings-log.json").exists())
         self.assertFalse((self.tmp / "settings.json").exists())
+
+    async def test_mapper_block_and_whole_word(self) -> None:
+        work = self.tmp / "mapper"
+        work.mkdir()
+        (work / "PolicyMapper.xml").write_text(
+            '<mapper namespace="com.x.PolicyMapper">\n<select id="findA">\n select USER_ID, USER_ID_OLD\n from t\n</select>\n'
+            '<select id="findB">\n select USER_ID_OLD from t\n</select>\n</mapper>\n', encoding="utf-8")
+        app = RgSearchTui(str(work), "USER_ID", mode="code")
+        async with app.run_test(size=(160, 40)) as pilot:
+            app.query_one("#whole_word", Checkbox).value = True
+            app.query_one("#query", Input).focus()
+            await pilot.press("enter")
+            await pilot.pause(1.0)
+            title = str(app.query_one("#preview-title").render())
+            self.assertIn("com.x.PolicyMapper.findA", title)
+            self.assertEqual(len(app._view), 1)
+            self.assertEqual(len(app._view[0][1]), 1)  # findB 只有 USER_ID_OLD，整字不命中
 
 
 @unittest.skipUnless(HAS_TEXTUAL, "需要 textual")

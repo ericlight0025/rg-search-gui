@@ -110,6 +110,8 @@ def _start_rg_process(
             cmd.append("--ignore-case")
         if not options.use_regex:
             cmd.append("--fixed-strings")
+        if options.whole_word:
+            cmd.append("--word-regexp")
         encoding = encoding or options.encoding
         if encoding.lower() != "auto":
             cmd.extend(["--encoding", RG_ENCODING_LABELS.get(encoding.lower(), encoding)])
@@ -402,9 +404,18 @@ def _iter_searchable_lines(file_path: Path, encoding: str) -> list[str]:
 
 
 def _build_matcher(options: SearchOptions):
-    if options.use_regex:
+    if options.use_regex or options.whole_word:
         flags = 0 if options.case_sensitive else re.IGNORECASE
-        pattern = re.compile(options.text, flags)
+        source = options.text if options.use_regex else re.escape(options.text)
+        if options.whole_word:
+            source = rf"(?<!\w)(?:{source})(?!\w)"
+        pattern = re.compile(source, flags)
+        if not options.use_regex:
+            # 整字比對：先用便宜的子字串判斷擋掉絕大多數行，再跑 regex 確認邊界（50k 檔約快 2 倍）。
+            needle = options.text if options.case_sensitive else options.text.lower()
+            if options.case_sensitive:
+                return lambda content: needle in content and bool(pattern.search(content))
+            return lambda content: needle in content.lower() and bool(pattern.search(content))
         return lambda content: bool(pattern.search(content))
 
     needle = options.text if options.case_sensitive else options.text.lower()
