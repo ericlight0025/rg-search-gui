@@ -178,6 +178,26 @@ class TuiTestCase(unittest.IsolatedAsyncioTestCase):
             os.chdir(old_cwd)
 
     @unittest.skipUnless(HAS_RG, "需要 rg")
+    async def test_click_file_name_opens_file(self) -> None:
+        app = self._app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await self._search(app, pilot)
+            second, hits = app._view[1]
+            with patch.object(tui.shutil, "which", return_value="code"), patch.object(tui.subprocess, "Popen") as popen:
+                # 邊框 1 行 + 標題 1 行，第二個檔案在 y=3
+                await pilot.click("#files", offset=(5, 3))
+                await pilot.pause()
+                self.assertEqual(app.query_one("#files").cursor_row, 1)
+                self.assertNotIsInstance(app.screen, FullView)
+                self.assertEqual(popen.call_count, 1)
+                target = popen.call_args.args[0]
+                self.assertEqual(target[2], f"{second.full_path}:{hits[0].line_number}")
+                # 點命中數欄只選取，不開檔
+                await pilot.click("#files", offset=(60, 2))
+                await pilot.pause()
+                self.assertEqual(popen.call_count, 1)
+
+    @unittest.skipUnless(HAS_RG, "需要 rg")
     async def test_full_view_and_help_screens(self) -> None:
         app = self._app()
         async with app.run_test(size=(160, 40)) as pilot:
