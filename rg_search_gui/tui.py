@@ -297,12 +297,12 @@ class RgSearchTui(App):
     #body.focus #files-pane, #body.focus #files { max-height: 7; }
     #body.list #files-pane { height: 1fr; max-height: 100%; }
     #body.list #preview-pane { display: none; }
-    /* 模式配色：log 琥珀、code 青藍，一眼分辨開的是哪一個 */
-    Screen.mode-log Header { background: #6b3f0c; color: #ffe2b3; }
-    Screen.mode-log #infobar, Screen.mode-log #preview-title { background: #3a2610; }
-    Screen.mode-log #status { color: #ffcf8a; }
-    Screen.mode-log Footer { background: #2a1d0e; }
-    Screen.mode-log #query:focus, Screen.mode-log #files:focus, Screen.mode-log #preview:focus { border: tall #e0af68; }
+    /* 模式配色：log 綠、code 青藍，一眼分辨開的是哪一個 */
+    Screen.mode-log Header { background: #1f5f32; color: #d6ffe0; }
+    Screen.mode-log #infobar, Screen.mode-log #preview-title { background: #143a22; }
+    Screen.mode-log #status { color: #9ef0b4; }
+    Screen.mode-log Footer { background: #0f2a18; }
+    Screen.mode-log #query:focus, Screen.mode-log #files:focus, Screen.mode-log #preview:focus { border: tall #4ade80; }
     Screen.mode-code Header { background: #0b4a5e; color: #cdf3ff; }
     Screen.mode-code #infobar, Screen.mode-code #preview-title { background: #0f3040; }
     Screen.mode-code #status { color: #9ee6ff; }

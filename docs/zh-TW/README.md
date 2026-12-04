@@ -42,7 +42,7 @@ python -m rg_search_gui
 
 | 指令 | 用途 | 配色 | 預設 |
 |---|---|---|---|
-| `rg-log` | 查 log | 琥珀 | `*.log`、ERROR/WARN 層級篩選、依修改時間排序、標準版型 |
+| `rg-log` | 查 log | 綠 | `*.log`、ERROR/WARN 層級篩選、依修改時間排序、標準版型 |
 | `rg-code` | 查 Java／SQL | 青藍 | 查 SQL（`*.sql;*.xml`）、也比對檔名、預覽在上 |
 
 兩個指令各自記住自己的設定（`~/.rg_search_tui/settings-log.json`、`settings-code.json`）。Windows 可直接執行 `run_rg_log.bat`、`run_rg_code.bat`。原本的 `rg-search-tui` 保留，包含全部情境。

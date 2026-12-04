@@ -1,7 +1,7 @@
 """RG Search TUI 進入點。
 
 - rg-search-tui：全部情境（原本的行為）
-- rg-log：log 專用（ERROR/WARN 層級、依修改時間排序，琥珀色）
+- rg-log：log 專用（ERROR/WARN 層級、依修改時間排序，綠色）
 - rg-code：Java／SQL 專用（預覽在上、也比對檔名，青藍色）
 三個指令共用同一個 TUI 與搜尋核心，只差模式。
 """
