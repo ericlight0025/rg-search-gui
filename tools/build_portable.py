@@ -100,6 +100,13 @@ def main() -> int:
         with zipfile.ZipFile(rg_zip) as zf:
             exe = next(n for n in zf.namelist() if n.endswith("/rg.exe"))
             (res / "rg.exe").write_bytes(zf.read(exe))
+            # ripgrep 授權（MIT / Unlicense）：再散布要附上。
+            lic = out / "licenses" / "ripgrep"
+            lic.mkdir(parents=True)
+            for n in zf.namelist():
+                if n.rsplit("/", 1)[-1] in ("LICENSE-MIT", "UNLICENSE", "COPYING"):
+                    (lic / n.rsplit("/", 1)[-1]).write_bytes(zf.read(n))
+    shutil.copy(ROOT / "LICENSE", out / "LICENSE.txt")
 
     # 4. 入口
     for name, func in ENTRIES.items():
@@ -108,6 +115,15 @@ def main() -> int:
         "免安裝版：整個資料夾複製到目標機器，執行 rg-code.bat（查 Java/SQL）或 rg-log.bat（查 log）。\r\n"
         "不需要 Python、不需要上網。建議在 Windows Terminal 開啟，顏色與滑鼠點擊效果最好。\r\n"
         "範例：rg-code.bat D:\\src -q POLICY_MAIN\r\n",
+        encoding="utf-8",
+    )
+    (out / "THIRD_PARTY_NOTICES.txt").write_text(
+        "本資料夾內含第三方軟體，各自授權如下（皆允許再散布，需保留授權文字）：\r\n\r\n"
+        f"- Python {PY_VERSION}（PSF License）：python\\LICENSE.txt\r\n"
+        "- textual、rich、markdown-it-py、mdit-py-plugins、linkify-it-py、mdurl、platformdirs、"
+        "typing-extensions、Pygments（MIT / BSD / PSF）：site\\*.dist-info\\ 內的授權檔\r\n"
+        f"- ripgrep {RG_VERSION}（MIT / Unlicense）：licenses\\ripgrep\\\r\n"
+        "- 本工具 rg-search-gui（MIT）：LICENSE.txt\r\n",
         encoding="utf-8",
     )
     size = sum(f.stat().st_size for f in out.rglob("*") if f.is_file()) / 1e6

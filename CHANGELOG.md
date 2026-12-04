@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- License is now MIT (`LICENSE` and README said PolyForm Noncommercial while `pyproject.toml` already said MIT)
+
 ### Added
 
 - Terminal UI `rg-search-tui` (Textual) for large log folders: left search options, top-right file list, bottom-right hit preview
