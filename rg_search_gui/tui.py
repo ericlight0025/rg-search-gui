@@ -23,7 +23,7 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Checkbox, DataTable, Footer, Header, Input, Label, RichLog, Static
+from textual.widgets import Checkbox, DataTable, Footer, Header, Input, Label, RichLog, Select, Static
 
 from rg_search_gui.engine_detection import _detect_engine_info
 from rg_search_gui.models import SearchFileResult, SearchHit, SearchOptions
@@ -43,6 +43,28 @@ LEVEL_COLORS = {"FATAL": "#ff5370", "ERROR": "#f7768e", "WARN": "#e0af68", "WARN
 LEVEL_FILTERS = {0: ("全部", None), 1: ("ERROR", {"FATAL", "ERROR"}), 2: ("ERROR+WARN", {"FATAL", "ERROR", "WARN", "WARNING"})}
 SORTS = ["命中數", "檔名", "修改時間"]
 HISTORY_FILE = Path.home() / ".rg_search_tui" / "history.json"
+
+# 情境：選了就帶好檔案範圍與選項；logs=True 才顯示 ERROR/WARN 層級篩選。
+PRESETS: dict[str, dict] = {
+    "查 log": {"include": "*.log", "exclude": "*.gz", "match_filename": False, "logs": True},
+    "查 SQL": {"include": "*.sql;*.xml", "exclude": ".git;target", "match_filename": True, "logs": False},
+    "查 Java": {"include": "*.java;*.jsp;*.js;*.xml", "exclude": ".git;target;node_modules", "match_filename": False, "logs": False},
+    "自訂": {},
+}
+DEFAULT_PRESET = "查 log"
+
+
+def _settings_file() -> Path:
+    # 跟搜尋歷史放同一個資料夾（測試 patch HISTORY_FILE 時也一起換掉）。
+    return HISTORY_FILE.with_name("settings.json")
+
+
+def _load_tui_settings() -> dict:
+    try:
+        data = json.loads(_settings_file().read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
 
 
 def _detect_file_encoding(path: Path, encoding: str) -> str:
@@ -209,6 +231,10 @@ class RgSearchTui(App):
     #sidebar Input:focus { border: tall #7aa2f7; }
     #sidebar Checkbox { background: #161a21; border: none; padding: 0; }
     #engine { color: #5c6578; margin-top: 1; }
+    #searchbar { height: 3; background: #161a21; }
+    #query { width: 1fr; border: tall #2a303b; background: #0f1115; }
+    #query:focus { border: tall #7aa2f7; }
+    #scope { width: auto; max-width: 60; height: 3; content-align: left middle; padding: 0 1; color: #9aa5b8; }
     #main { width: 1fr; }
     #filterbar { height: 1; background: #161a21; color: #8b95a7; padding: 0 1; }
     #refine { display: none; border: tall #e0af68; background: #0f1115; height: 3; }
@@ -237,6 +263,7 @@ class RgSearchTui(App):
         Binding("escape", "stop", "停止", show=False),
         Binding("slash", "focus_query", "搜尋框", key_display="/"),
         Binding("ctrl+b", "toggle_sidebar", "側欄", show=False),
+        Binding("f4", "toggle_sidebar", "設定", key_display="F4"),
         Binding("f2", "toggle_regex", "Regex", show=False),
         Binding("f3", "toggle_case", "大小寫", show=False),
         Binding("question_mark", "help", "說明", key_display="?"),
@@ -245,15 +272,34 @@ class RgSearchTui(App):
 
     def __init__(
         self,
-        folder: str = ".",
+        folder: str | None = None,
         query: str = "",
-        include: str = "*.log",
-        exclude: str = "*.gz",
+        include: str | None = None,
+        exclude: str | None = None,
         encoding: str = "Auto",
         auto_search: bool = False,
+        preset: str | None = None,
     ) -> None:
         super().__init__()
-        self._folder, self._query, self._include, self._exclude = folder, query, include, exclude
+        # 沒從命令列指定的欄位，沿用上次存下的設定；都沒有就用「查 log」情境。
+        saved = _load_tui_settings()
+        if preset not in PRESETS:
+            preset = saved.get("preset") if saved.get("preset") in PRESETS else None
+        if preset is None:
+            preset = "自訂" if (include is not None or exclude is not None) else DEFAULT_PRESET
+        base = PRESETS.get(preset) or PRESETS[DEFAULT_PRESET]
+        self._preset = preset
+        self._has_saved = bool(saved)
+        self._folder = folder if folder is not None else saved.get("folders", ".")
+        self._query = query
+        self._include = include if include is not None else saved.get("include", base.get("include", "*.log"))
+        self._exclude = exclude if exclude is not None else saved.get("exclude", base.get("exclude", "*.gz"))
+        self._saved_flags = {
+            "regex": bool(saved.get("regex", False)),
+            "case": bool(saved.get("case", False)),
+            "recursive": bool(saved.get("recursive", True)),
+            "match_filename": bool(saved.get("match_filename", base.get("match_filename", False))),
+        }
         self._encoding = encoding or "Auto"
         self._auto_search = auto_search
         self._results: list[SearchFileResult] = []
@@ -279,20 +325,26 @@ class RgSearchTui(App):
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
         with Horizontal():
+            # 左邊只放設定；設定好之後收起來（F4 / Ctrl+B），每次搜尋後也會自動收起。
             with VerticalScroll(id="sidebar"):
-                yield Label("搜尋文字（↑↓ 歷史）")
-                yield HistoryInput(self._query, placeholder="ERROR timeout ...", id="query")
+                yield Label("情境")
+                yield Select([(name, name) for name in PRESETS], value=self._preset, allow_blank=False, id="preset")
                 yield Label("資料夾（多個用 ; 分隔）")
                 yield Input(self._folder, id="folders")
                 yield Label("包含檔案")
                 yield Input(self._include, id="include")
                 yield Label("排除檔案")
                 yield Input(self._exclude, id="exclude")
-                yield Checkbox("Regex  (F2)", id="regex")
-                yield Checkbox("區分大小寫  (F3)", id="case")
-                yield Checkbox("包含子資料夾", True, id="recursive")
-                yield Static(f"引擎：{self._engine_label()}\n編碼：{self._encoding}\n按 ? 看所有快捷鍵", id="engine")
+                yield Checkbox("Regex  (F2)", self._saved_flags["regex"], id="regex")
+                yield Checkbox("區分大小寫  (F3)", self._saved_flags["case"], id="case")
+                yield Checkbox("包含子資料夾", self._saved_flags["recursive"], id="recursive")
+                yield Checkbox("也比對檔名", self._saved_flags["match_filename"], id="match_filename")
+                yield Static(f"引擎：{self._engine_label()}\n編碼：{self._encoding}\n按 F4 收起設定、? 看所有快捷鍵", id="engine")
             with Vertical(id="main"):
+                # 搜尋框固定在右上最上面；旁邊一行摘要，設定收起來也知道搜哪裡。
+                with Horizontal(id="searchbar"):
+                    yield HistoryInput(self._query, placeholder="搜尋文字，按 Enter 搜尋（↑↓ 歷史）", id="query")
+                    yield Static(id="scope")
                 yield Static(id="filterbar")
                 yield Input(placeholder="再篩選：空白分隔多個字，-字 表示排除（例：timeout -health）", id="refine")
                 yield DataTable(id="files", cursor_type="row", zebra_stripes=True)
@@ -312,7 +364,10 @@ class RgSearchTui(App):
             query.history = json.loads(HISTORY_FILE.read_text(encoding="utf-8"))[:20]
         except Exception:  # noqa: BLE001
             pass
+        # 已經設定過就直接收起左邊設定，畫面只剩搜尋與結果。
+        self.query_one("#sidebar").display = not self._has_saved
         query.focus()
+        self._update_scope()
         self._update_filterbar()
         if self._auto_search and self._query:
             self.action_search()
@@ -351,7 +406,10 @@ class RgSearchTui(App):
             use_regex=self.query_one("#regex", Checkbox).value,
             encoding=self._encoding,
             max_file_size_mb=0,
+            match_filename=self.query_one("#match_filename", Checkbox).value,
         )
+        self._save_tui_settings()
+        self.query_one("#sidebar").display = False
         self._stop = threading.Event()
         self._started = time.monotonic()
         self._file_idx = self._hit_idx = 0
@@ -425,6 +483,9 @@ class RgSearchTui(App):
         view = []
         for r in self._results:
             hits = [h for h in r.hits if self._keep(h.content)]
+            if not r.hits and r.name_match and not (self._refine or self._level):
+                # 只有檔名命中：放一筆第 1 行，預覽與 n/N 導覽照常運作。
+                hits = [SearchHit(line_number=1, content="")]
             if hits:
                 view.append((r, hits))
         sort = SORTS[self._sort_i]
@@ -445,10 +506,10 @@ class RgSearchTui(App):
                 size, mtime = f"{st.st_size / 1048576:,.1f} MB", datetime.fromtimestamp(st.st_mtime).strftime("%m-%d %H:%M")
             except OSError:
                 size = mtime = "-"
-            table.add_row(r.relative_path, f"{len(hits):,}", size, mtime, key=str(i))
+            table.add_row(r.relative_path, f"{len(hits):,}" if r.hits else "檔名", size, mtime, key=str(i))
             if r.full_path == current:
                 new_idx = i
-        shown = sum(len(h) for _, h in view)
+        shown = sum(len(h) for r, h in view if r.hits)
         total = sum(len(r.hits) for r in self._results)
         extra = f"   篩選後 {shown:,} / {total:,} 筆" if shown != total else ""
         self._set_status(self._summary + extra)
@@ -468,16 +529,82 @@ class RgSearchTui(App):
     def _end_ignore(self) -> None:
         self._ignore_highlight = False
 
+    # ---------------------------------------------------------------- 情境與設定
+    def _logs_mode(self) -> bool:
+        return bool(PRESETS.get(self._preset, {}).get("logs", self._preset == "自訂"))
+
+    @on(Select.Changed, "#preset")
+    def _preset_changed(self, event: Select.Changed) -> None:
+        name = str(event.value)
+        if name == self._preset:
+            return
+        self._preset = name
+        values = PRESETS.get(name, {})
+        if "include" in values:
+            self.query_one("#include", Input).value = values["include"]
+            self.query_one("#exclude", Input).value = values["exclude"]
+            self.query_one("#match_filename", Checkbox).value = values["match_filename"]
+        if not self._logs_mode():
+            self._level = 0
+        self._update_scope()
+        self._update_filterbar()
+
+    @on(Input.Changed, "#folders, #include, #exclude")
+    @on(Checkbox.Changed, "#regex, #case, #recursive, #match_filename")
+    def _settings_changed(self) -> None:
+        self._update_scope()
+
+    def _update_scope(self) -> None:
+        """進階設定收起來時，用一行摘要讓人知道目前搜哪裡。"""
+        try:
+            folders = self.query_one("#folders", Input).value
+            include = self.query_one("#include", Input).value
+            flags = [name for wid, name in (("regex", "Regex"), ("case", "大小寫"), ("match_filename", "含檔名"))
+                     if self.query_one(f"#{wid}", Checkbox).value]
+            if not self.query_one("#recursive", Checkbox).value:
+                flags.append("不含子資料夾")
+        except Exception:  # noqa: BLE001 - 元件還沒建好
+            return
+        names = [Path(p.strip()).name or p.strip() for p in folders.split(";") if p.strip()]
+        t = Text()
+        t.append(f"{self._preset}  ", style="bold #7aa2f7")
+        t.append(", ".join(names) or "（未設定資料夾）", style="#c0caf5")
+        t.append("  ")
+        t.append(include or "*", style="#c0caf5")
+        if flags:
+            t.append("  " + " ".join(flags), style="#e0af68")
+        self.query_one("#scope", Static).update(t)
+
+    def _save_tui_settings(self) -> None:
+        payload = {
+            "preset": self._preset,
+            "folders": self.query_one("#folders", Input).value,
+            "include": self.query_one("#include", Input).value,
+            "exclude": self.query_one("#exclude", Input).value,
+            "regex": self.query_one("#regex", Checkbox).value,
+            "case": self.query_one("#case", Checkbox).value,
+            "recursive": self.query_one("#recursive", Checkbox).value,
+            "match_filename": self.query_one("#match_filename", Checkbox).value,
+        }
+        try:
+            path = _settings_file()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception:  # noqa: BLE001
+            pass
+
     def _update_filterbar(self) -> None:
         t = Text()
-        t.append("層級 ", style="#5c6578")
-        for k in (1, 2, 0):
-            name = LEVEL_FILTERS[k][0]
-            if k == self._level:
-                t.append(f" {k}:{name} ", style="bold #1a1b26 on #7aa2f7")
-            else:
-                t.append(f" {k}:{name} ", style="#8b95a7")
-        t.append("   篩選 ", style="#5c6578")
+        if self._logs_mode():
+            t.append("層級 ", style="#5c6578")
+            for k in (1, 2, 0):
+                name = LEVEL_FILTERS[k][0]
+                if k == self._level:
+                    t.append(f" {k}:{name} ", style="bold #1a1b26 on #7aa2f7")
+                else:
+                    t.append(f" {k}:{name} ", style="#8b95a7")
+            t.append("   ", style="#5c6578")
+        t.append("篩選 ", style="#5c6578")
         t.append(" ".join(self._refine) or "（無，按 f）", style="bold #e0af68" if self._refine else "#5c6578")
         t.append("   前後文 ", style="#5c6578")
         t.append(f"±{CONTEXTS[self._context_i]}", style="bold #c0caf5")
@@ -635,6 +762,8 @@ class RgSearchTui(App):
             self.action_full_view()
 
     def action_level(self, level: int) -> None:
+        if not self._logs_mode():
+            return  # 只有 log 情境有層級篩選
         self._level = level
         self._rebuild()
 
