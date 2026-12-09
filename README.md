@@ -1,5 +1,16 @@
 # RG Search GUI
 
+![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
+![Search ripgrep](https://img.shields.io/badge/Search-ripgrep-C62828)
+![GUI Tkinter](https://img.shields.io/badge/GUI-Tkinter-1f6feb)
+![TUI Textual (optional)](https://img.shields.io/badge/TUI-Textual%20%28optional%29-5A4FCF)
+![Build PyInstaller (optional)](https://img.shields.io/badge/Build-PyInstaller%20%28optional%29-4B8BBE)
+![Tests unittest](https://img.shields.io/badge/Tests-unittest-brightgreen)
+![Windows 10 | 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?logo=windows&logoColor=white)
+![License MIT](https://img.shields.io/badge/License-MIT-yellow)
+
+**技術標籤：** `Python 3.10+` `ripgrep` `Tkinter` `Textual` `Rich` `grep / Python fallback` `Streaming results` `Log analyzer` `PyInstaller` `unittest` `Windows` `MIT`
+
 > A practical Windows desktop search GUI powered by `ripgrep`.
 > Search multiple folders, filter files, stream results, and preview matches without living in the terminal.
 
