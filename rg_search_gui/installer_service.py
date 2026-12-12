@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-import shutil
 import subprocess
 from dataclasses import dataclass
 from typing import Callable
+
+from .open_helpers import which_outside_cwd
 
 
 @dataclass
@@ -15,7 +16,9 @@ class InstallRipgrepResult:
 
 
 def install_ripgrep_with_winget(emit_log: Callable[[str], None]) -> InstallRipgrepResult:
-    if not shutil.which("winget"):
+    # 用 PATH 中（排除目前資料夾）的完整路徑，避免 Windows 先找到目前資料夾裡的同名 winget。
+    winget = which_outside_cwd("winget")
+    if not winget:
         emit_log("找不到 winget，無法自動安裝。")
         return InstallRipgrepResult(False, "找不到 winget，請先安裝 App Installer 或手動安裝 ripgrep。")
 
@@ -29,7 +32,7 @@ def install_ripgrep_with_winget(emit_log: Callable[[str], None]) -> InstallRipgr
 
     for package_id in package_ids:
         try:
-            cmd = ["winget", "install", "-e", "--id", package_id]
+            cmd = [winget, "install", "-e", "--id", package_id]
             emit_log(f"執行命令: {' '.join(cmd)}")
             process = subprocess.Popen(
                 cmd,
