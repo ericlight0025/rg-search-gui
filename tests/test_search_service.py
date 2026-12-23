@@ -5,7 +5,11 @@ from __future__ import annotations
 import io
 import json
 import shutil
+import subprocess
+import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -112,6 +116,66 @@ class RgStreamTests(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("rg"), "需要 rg 才能驗證實際編碼行為")
+class StopTests(unittest.TestCase):
+    """按停止要馬上停，不能等 rg 自己跑完（大資料夾或網路磁碟可能要好幾分鐘）。"""
+
+    def _stop_running_search(self, output: str = "", **overrides) -> list:
+        """rg 換成真的子程序：先輸出 output，然後一直沒有動靜；0.3 秒後按停止。回傳搜尋結果。"""
+        code = f"import sys, time; sys.stdout.write({output!r}); sys.stdout.flush(); time.sleep(10)"
+        processes: list[subprocess.Popen] = []
+
+        def start(*_args, **_kwargs) -> subprocess.Popen:
+            process = subprocess.Popen(
+                [sys.executable, "-c", code], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+            )
+            self.addCleanup(process.kill)
+            processes.append(process)
+            return process
+
+        stop = threading.Event()
+        threading.Timer(0.3, stop.set).start()
+        started = time.monotonic()
+        with patch("rg_search_gui.search_service._start_rg_process", side_effect=start):
+            results = _search_with_rg_stream("rg", _options(Path("."), "hello", **overrides), stop_event=stop)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(len(processes), 1)
+        self.assertIsNotNone(processes[0].poll(), "rg 還在背景跑")
+        return results
+
+    def test_content_search_without_hits_stops_at_once(self) -> None:
+        self.assertEqual(self._stop_running_search(), [])
+
+    def test_hits_found_before_stop_are_kept(self) -> None:
+        results = self._stop_running_search(_rg_text([("a.txt", 3, "hello")], searched=False))
+        self.assertEqual([(r.relative_path, [h.line_number for h in r.hits]) for r in results], [("a.txt", [3])])
+
+    def test_filename_only_search_stops_at_once(self) -> None:
+        self.assertEqual(self._stop_running_search(filename_only=True), [])
+
+    def test_python_walk_stops_even_when_no_file_matches(self) -> None:
+        for recursive in (True, False):
+            with self.subTest(recursive=recursive), tempfile.TemporaryDirectory() as temp_dir:
+                root = Path(temp_dir)
+                for folder in (root, root / "a", root / "b"):
+                    folder.mkdir(exist_ok=True)
+                    for number in range(3):
+                        (folder / f"{number}.bin").write_bytes(b"")
+                stop = threading.Event()
+                checked: list[str] = []
+
+                def not_wanted(path, *_args) -> bool:
+                    checked.append(path.name)
+                    stop.set()  # 看第一個檔案時按下停止
+                    return False
+
+                with patch("rg_search_gui.search_service._accept_file", side_effect=not_wanted):
+                    results = _search_with_python_fallback_stream(
+                        _options(root, "hello", recursive=recursive), stop_event=stop
+                    )
+                self.assertEqual(results, [])
+                self.assertEqual(len(checked), 1)
+
+
 class RgEncodingIntegrationTests(unittest.TestCase):
     def test_auto_encoding_finds_chinese_in_big5_file(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

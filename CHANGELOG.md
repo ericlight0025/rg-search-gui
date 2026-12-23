@@ -13,8 +13,14 @@
 - `rg --no-config` (ignore `RIPGREP_CONFIG_PATH`, which can set `--pre`)
 - Portable build: `.bat` runs `python.exe -I app\rg_launch.py` (`python -c` put the current directory first on `sys.path`); Python 3.12.8 -> 3.14.10; ssl, hashlib (OpenSSL) and sqlite removed; Python, ripgrep and all wheels pinned with SHA256
 
+### Fixed
+
+- File-name search on Windows with a regex ending in `$` (e.g. `Mapper\.xml$`) always came back empty: names were piped to `rg` with `\r\n` line endings
+- Stop takes effect at once: a "file names only" search (GUI and TUI) and a TUI content search with no hits yet used to wait until `rg` finished on its own; the Python fallback kept walking folders until it found a matching file
+
 ### Changed
 
+- CI runs the full test suite on Ubuntu and Windows for every pull request and push to `master`
 - License is now MIT (`LICENSE` and README said PolyForm Noncommercial while `pyproject.toml` already said MIT)
 
 ### Added
