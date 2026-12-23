@@ -43,11 +43,17 @@ def _rg_encoding_passes(options: SearchOptions) -> list[str | None]:
     return [None]
 
 
-def _iter_candidate_files(options: SearchOptions):
+def _iter_candidate_files(options: SearchOptions, stop_event=None):
+    # 在走訪裡檢查停止：符合的檔案很少時，呼叫端要很久才拿到下一個檔案，自己檢查會太晚。
+    def stopped() -> bool:
+        return stop_event is not None and stop_event.is_set()
+
     max_bytes = options.max_file_size_mb * 1024 * 1024
     for root in options.folders:
         if options.recursive:
             for current_root, dirs, files in os.walk(root, onerror=lambda _exc: None):
+                if stopped():
+                    return
                 current_path = Path(current_root)
                 kept_dirs: list[str] = []
                 for directory in dirs:
@@ -56,6 +62,8 @@ def _iter_candidate_files(options: SearchOptions):
                         kept_dirs.append(directory)
                 dirs[:] = kept_dirs
                 for file_name in files:
+                    if stopped():
+                        return
                     path = current_path / file_name
                     if _accept_file(path, root, file_name, options, max_bytes):
                         yield root, path
@@ -67,6 +75,8 @@ def _iter_candidate_files(options: SearchOptions):
             continue
 
         for path in children:
+            if stopped():
+                return
             if path.is_file() and _accept_file(path, root, path.name, options, max_bytes):
                 yield root, path
 
@@ -143,6 +153,20 @@ def _start_rg_process(
     )
 
 
+def _terminate_on_stop(process: subprocess.Popen[str], stop_event) -> None:
+    """按下停止就結束 rg。rg 還沒有輸出時，讀取端會卡在 readline／communicate，看不到 stop_event。"""
+    if stop_event is None:
+        return
+
+    def watch() -> None:
+        while process.poll() is None:
+            if stop_event.wait(0.1):
+                process.terminate()
+                return
+
+    threading.Thread(target=watch, daemon=True).start()
+
+
 def _search_with_rg_stream(
     engine_exec: str,
     options: SearchOptions,
@@ -166,6 +190,7 @@ def _search_with_rg_stream(
             if truncated or (stop_event is not None and stop_event.is_set()):
                 break
             process = _start_rg_process(engine_exec, options, root, encoding)
+            _terminate_on_stop(process, stop_event)
             if process_callback is not None:
                 process_callback(process)
             # stderr 必須同時讀；錯誤訊息塞滿管線後 rg 會停住，畫面就卡在「搜尋中」。
@@ -286,7 +311,7 @@ def _search_with_python_fallback_stream(
     last_emit = 0.0
     matcher = _build_matcher(options)
 
-    for root_folder, file_path in _iter_candidate_files(options):
+    for root_folder, file_path in _iter_candidate_files(options, stop_event):
         if stop_event is not None and stop_event.is_set():
             break
 
@@ -331,9 +356,12 @@ def _candidate_files_for_names(options: SearchOptions, stop_event, engine_exec: 
                 return
             try:
                 process = _start_rg_process(engine_exec, options, root, files_only=True)
+                _terminate_on_stop(process, stop_event)
                 out, _err = process.communicate()
             except OSError:
                 break  # 叫不動 rg 就改走 Python 走訪
+            if stop_event is not None and stop_event.is_set():
+                return
             if process.returncode not in {0, 1, 2}:
                 break
             for rel in out.split("\0"):
@@ -341,7 +369,7 @@ def _candidate_files_for_names(options: SearchOptions, stop_event, engine_exec: 
                     yield root, Path(rel).as_posix()
         else:
             return
-    for root_folder, file_path in _iter_candidate_files(options):
+    for root_folder, file_path in _iter_candidate_files(options, stop_event):
         yield root_folder, file_path.relative_to(root_folder).as_posix()
 
 
