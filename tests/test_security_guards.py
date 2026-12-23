@@ -101,7 +101,7 @@ class OpenPathSecurityTests(unittest.TestCase):
 
 class ExecutableLookupTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmp = Path(tempfile.mkdtemp())
+        self.tmp = Path(tempfile.mkdtemp()).resolve()  # Windows 的 TEMP 可能是 8.3 短檔名，先展開才比得起來
         self.old_cwd = os.getcwd()
         self.addCleanup(lambda: os.chdir(self.old_cwd))
 
@@ -112,11 +112,12 @@ class ExecutableLookupTests(unittest.TestCase):
         return path
 
     def test_current_directory_and_relative_path_entries_are_skipped(self) -> None:
-        self._exe(self.tmp / "planted" / "rg")
+        rg = "rg.exe" if os.name == "nt" else "rg"
+        self._exe(self.tmp / "planted" / rg)
         os.chdir(self.tmp / "planted")
         with patch.dict(os.environ, {"PATH": os.pathsep.join(["", ".", "planted"])}):
             self.assertIsNone(which_outside_cwd("rg"))
-        real = self._exe(self.tmp / "bin" / "rg")
+        real = self._exe(self.tmp / "bin" / rg)
         with patch.dict(os.environ, {"PATH": os.pathsep.join([".", str(real.parent)])}):
             self.assertEqual(which_outside_cwd("rg"), str(real))
 

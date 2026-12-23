@@ -389,17 +389,17 @@ def _match_names_with_rg(engine_exec: str, names: list[str], options: SearchOpti
     # Windows 檔名不會有換行；其他系統的檔名若含換行，換成空白，避免一個檔名被拆成兩行。
     payload = "\n".join(name.replace("\n", " ").replace("\r", " ") for name in names) + "\n"
     try:
-        process = subprocess.run(
-            cmd, input=payload, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False
-        )
+        # 用位元組餵：文字模式在 Windows 會把 \n 寫成 \r\n，regex 的 $ 就對不到檔名結尾，永遠沒有結果。
+        process = subprocess.run(cmd, input=payload.encode("utf-8", "replace"), capture_output=True, check=False)
     except OSError:
         return None
     if process.returncode not in {0, 1}:
-        if "regex parse error" in process.stderr:
-            raise RuntimeError(f"正規表示式語法錯誤（rg 不支援 look-around 等語法）：\n{process.stderr.strip()}")
+        stderr = process.stderr.decode("utf-8", "replace").strip()
+        if "regex parse error" in stderr:
+            raise RuntimeError(f"正規表示式語法錯誤（rg 不支援 look-around 等語法）：\n{stderr}")
         return None
     matched: set[int] = set()
-    for line in process.stdout.splitlines():
+    for line in process.stdout.decode("utf-8", "replace").splitlines():
         number, _, _rest = line.partition(":")
         if number.isdigit():
             matched.add(int(number) - 1)
